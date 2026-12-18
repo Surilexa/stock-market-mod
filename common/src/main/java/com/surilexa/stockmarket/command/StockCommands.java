@@ -8,6 +8,7 @@ import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import com.surilexa.stockmarket.ServerHooks;
+import com.surilexa.stockmarket.StockMarket;
 import com.surilexa.stockmarket.account.Account;
 import com.surilexa.stockmarket.account.AccountStore;
 import com.surilexa.stockmarket.config.StockConfig;
@@ -58,6 +59,9 @@ public final class StockCommands {
                 .then(Commands.literal("quote")
                         .then(Commands.argument("symbol", StringArgumentType.word()).suggests(SYMBOLS)
                                 .executes(ctx -> quote(ctx, StringArgumentType.getString(ctx, "symbol")))))
+                .then(Commands.literal("search")
+                        .then(Commands.argument("query", StringArgumentType.greedyString())
+                                .executes(ctx -> search(ctx, StringArgumentType.getString(ctx, "query")))))
                 .then(Commands.literal("list").executes(StockCommands::list))
                 .then(Commands.literal("market").executes(StockCommands::market))
                 .then(Commands.literal("buy")
@@ -100,6 +104,14 @@ public final class StockCommands {
                     ctx.getSource().sendSuccess(() -> Component.literal("Stock market config reloaded"), true);
                     return 1;
                 }))
+                .then(Commands.literal("setkey")
+                        .then(Commands.literal("finnhub")
+                                .then(Commands.argument("key", StringArgumentType.word())
+                                        .executes(ctx -> setKey(ctx, "finnhub"))))
+                        .then(Commands.literal("alpaca")
+                                .then(Commands.argument("keyId", StringArgumentType.word())
+                                        .then(Commands.argument("secret", StringArgumentType.word())
+                                                .executes(ctx -> setKey(ctx, "alpaca"))))))
                 .then(Commands.literal("give")
                         .then(Commands.argument("player", EntityArgument.player())
                                 .then(Commands.argument("dollars", StringArgumentType.word())
@@ -136,10 +148,40 @@ public final class StockCommands {
 
     // ------------------------------------------------------------------------------- handlers
 
+    /**
+     * Saves a market data key to the server config and restarts the price feed, so ops don't have to edit the file.
+     * The key itself is never echoed back or logged.
+     */
+    private static int setKey(CommandContext<CommandSourceStack> ctx, String provider) {
+        java.nio.file.Path configDir = com.surilexa.stockmarket.platform.Services.PLATFORM.getConfigDir();
+        StockConfig config = StockConfig.load(configDir);
+        String label;
+        if (provider.equals("finnhub")) {
+            config.finnhubApiKey = StringArgumentType.getString(ctx, "key").trim();
+            label = "Finnhub";
+        } else {
+            config.alpacaApiKeyId = StringArgumentType.getString(ctx, "keyId").trim();
+            config.alpacaApiSecretKey = StringArgumentType.getString(ctx, "secret").trim();
+            label = "Alpaca";
+        }
+        try {
+            config.save(configDir);
+        } catch (java.io.IOException e) {
+            StockMarket.LOG.error("Could not save the stock market config", e);
+            ctx.getSource().sendFailure(Component.literal("Could not save the config file. Check the server log."));
+            return 0;
+        }
+        ServerHooks.reload(ctx.getSource().getServer());
+        ctx.getSource().sendSuccess(() -> Component.literal(label
+                + " key saved. Prices should appear within a few seconds; check with /stock market."), true);
+        return 1;
+    }
+
     private static int help(CommandContext<CommandSourceStack> ctx) {
         CommandSourceStack s = ctx.getSource();
         s.sendSystemMessage(header("Stock Market"));
         line(s, "/stock quote <symbol>", "price of one stock");
+        line(s, "/stock search <names>", "find stocks by company name, e.g. nvidia apple");
         line(s, "/stock list", "all tracked stocks");
         line(s, "/stock buy <symbol> <amount>", "amount: shares (10), dollars ($500) or all");
         line(s, "/stock sell <symbol> <amount>", "same amounts as buy");
@@ -154,12 +196,50 @@ public final class StockCommands {
     private static int quote(CommandContext<CommandSourceStack> ctx, String raw) {
         CommandSourceStack source = ctx.getSource();
         String symbol = StockConfig.normalizeSymbol(raw);
+        boolean known = symbol != null && (com.surilexa.stockmarket.market.search.SymbolDirectory.name(symbol).isPresent()
+                || PriceService.getIfRunning().flatMap(p -> p.getQuote(symbol)).isPresent());
+        if (!known) {
+            // Maybe a company name, like "nvidia".
+            List<com.surilexa.stockmarket.market.search.SymbolSearch.Match> m = com.surilexa.stockmarket.market.search.SymbolSearch.best(
+                    com.surilexa.stockmarket.market.search.SymbolDirectory.index(), raw, 1);
+            if (!m.isEmpty() && m.get(0).exact()) {
+                String found = m.get(0).info().symbol();
+                withQuote(source, found, q -> source.sendSystemMessage(formatQuote(q)));
+                return 1;
+            }
+        }
         if (symbol == null) {
-            source.sendFailure(Component.literal("\"" + raw + "\" isn't a valid ticker symbol"));
+            source.sendFailure(Component.literal("\"" + raw + "\" isn't a valid ticker symbol. Try /stock search " + raw));
             return 0;
         }
         withQuote(source, symbol, q -> source.sendSystemMessage(formatQuote(q)));
         return 1;
+    }
+
+    private static int search(CommandContext<CommandSourceStack> ctx, String query) {
+        CommandSourceStack source = ctx.getSource();
+        com.surilexa.stockmarket.network.Payloads.SearchResults results = com.surilexa.stockmarket.network.MarketSync.search(query);
+        source.sendSystemMessage(header("Search: " + query));
+        int found = 0;
+        for (com.surilexa.stockmarket.network.Payloads.SearchGroup g : results.groups()) {
+            if (results.groups().size() > 1) {
+                source.sendSystemMessage(Component.literal("\"" + g.term() + "\"").withStyle(ChatFormatting.YELLOW));
+            }
+            if (g.matches().isEmpty()) {
+                source.sendSystemMessage(Component.literal("  No matches").withStyle(ChatFormatting.GRAY));
+            }
+            for (com.surilexa.stockmarket.network.Payloads.SearchMatch m : g.matches()) {
+                found++;
+                MutableComponent line = Component.literal("  ")
+                        .append(Component.literal(m.symbol()).withStyle(s -> s.withColor(ChatFormatting.AQUA)
+                                .withClickEvent(new net.minecraft.network.chat.ClickEvent.RunCommand("/stock quote " + m.symbol()))
+                                .withHoverEvent(new net.minecraft.network.chat.HoverEvent.ShowText(Component.literal("Click for the price")))))
+                        .append(Component.literal(" " + m.name()).withStyle(ChatFormatting.WHITE));
+                if (m.price() > 0) line.append(Component.literal(" " + Money.usd(m.price())).withStyle(ChatFormatting.GRAY));
+                source.sendSystemMessage(line);
+            }
+        }
+        return found;
     }
 
     private static int list(CommandContext<CommandSourceStack> ctx) {

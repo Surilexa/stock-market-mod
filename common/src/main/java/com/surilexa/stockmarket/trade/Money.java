@@ -37,7 +37,8 @@ public final class Money {
     }
 
     public static String percent(double pct) {
-        return String.format(Locale.US, "%+.2f%%", pct);
+        double rounded = Math.round(pct * 100.0) / 100.0 + 0.0; // + 0.0 turns -0.0 into 0.0, so no "-0.00%"
+        return String.format(Locale.US, "%+.2f%%", rounded);
     }
 
     public static BigDecimal cash(BigDecimal v, RoundingMode mode) {

@@ -96,6 +96,65 @@ public final class AlpacaProvider implements MarketDataProvider {
         return new MarketStatus(open, open ? "regular" : "closed", System.currentTimeMillis());
     }
 
+    @Override
+    public List<com.surilexa.stockmarket.market.search.SymbolInfo> fetchSymbols() throws ProviderException {
+        JsonElement json = Http.getJson(TRADING_BASE + "/assets?status=active&asset_class=us_equity", headers());
+        if (!json.isJsonArray()) throw new ProviderException("Unexpected asset list response");
+        List<com.surilexa.stockmarket.market.search.SymbolInfo> out = new java.util.ArrayList<>();
+        for (JsonElement e : json.getAsJsonArray()) {
+            if (!e.isJsonObject()) continue;
+            JsonObject o = e.getAsJsonObject();
+            JsonElement symbol = o.get("symbol");
+            JsonElement name = o.get("name");
+            if (symbol == null || symbol.isJsonNull() || name == null || name.isJsonNull()) continue;
+            String s = symbol.getAsString().trim();
+            if (s.isEmpty() || s.length() > 10) continue;
+            out.add(new com.surilexa.stockmarket.market.search.SymbolInfo(s, name.getAsString().trim(), null, false));
+        }
+        return out;
+    }
+
+    /** One price bar: start time in epoch seconds and closing price. */
+    public record Bar(long time, double close) {}
+
+    /**
+     * Historical bars for one symbol from {@code start} to now, oldest first. {@code timeframe} is
+     * Alpaca's format, for example "5Min", "1Hour" or "1Day".
+     */
+    public List<Bar> fetchBars(String symbol, String timeframe, Instant start) throws ProviderException {
+        List<Bar> out = new java.util.ArrayList<>();
+        String pageToken = null;
+        for (int page = 0; page < 5; page++) {
+            String url = DATA_BASE + "/stocks/bars?symbols=" + URLEncoder.encode(symbol, StandardCharsets.UTF_8)
+                    + "&timeframe=" + timeframe
+                    + "&start=" + URLEncoder.encode(start.toString(), StandardCharsets.UTF_8)
+                    + "&limit=10000&adjustment=split&sort=asc"
+                    + "&feed=" + URLEncoder.encode(StockConfig.get().alpacaFeed, StandardCharsets.UTF_8)
+                    + (pageToken != null ? "&page_token=" + URLEncoder.encode(pageToken, StandardCharsets.UTF_8) : "");
+            JsonElement json = Http.getJson(url, headers());
+            if (!json.isJsonObject()) throw new ProviderException("Unexpected bars response");
+            JsonObject root = json.getAsJsonObject();
+            JsonObject bars = obj(root, "bars");
+            if (bars != null && bars.get(symbol) != null && bars.get(symbol).isJsonArray()) {
+                for (JsonElement e : bars.getAsJsonArray(symbol)) {
+                    if (!e.isJsonObject()) continue;
+                    JsonObject b = e.getAsJsonObject();
+                    try {
+                        long t = Instant.parse(b.get("t").getAsString()).getEpochSecond();
+                        double c = FinnhubProvider.num(b, "c");
+                        if (c > 0) out.add(new Bar(t, c));
+                    } catch (RuntimeException ignored) {
+                        // skip a malformed bar
+                    }
+                }
+            }
+            JsonElement next = root.get("next_page_token");
+            if (next == null || next.isJsonNull() || next.getAsString().isEmpty()) break;
+            pageToken = next.getAsString();
+        }
+        return out;
+    }
+
     private static Map<String, String> headers() {
         StockConfig c = StockConfig.get();
         return Map.of("APCA-API-KEY-ID", c.alpacaApiKeyId.trim(), "APCA-API-SECRET-KEY", c.alpacaApiSecretKey.trim());

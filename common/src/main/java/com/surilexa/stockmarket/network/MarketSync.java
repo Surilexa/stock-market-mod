@@ -1,5 +1,6 @@
 package com.surilexa.stockmarket.network;
 
+import com.surilexa.stockmarket.StockMarket;
 import com.surilexa.stockmarket.account.Account;
 import com.surilexa.stockmarket.account.AccountStore;
 import com.surilexa.stockmarket.config.StockConfig;
@@ -128,7 +129,9 @@ public final class MarketSync {
         listed.addAll(quotes.keySet());
         for (String symbol : listed) {
             Quote q = quotes.get(symbol);
-            if (q != null) entries.add(new Payloads.QuoteEntry(symbol, q.price(), q.previousClose(), q.timestamp()));
+            if (q != null) entries.add(new Payloads.QuoteEntry(symbol,
+                    com.surilexa.stockmarket.market.search.SymbolDirectory.name(symbol).orElse(""),
+                    q.price(), q.previousClose(), q.open(), q.high(), q.low(), q.timestamp()));
         }
         MarketStatus status = prices.status();
         boolean allowed = status.open() || StockConfig.get().allowTradingWhenMarketClosed;
@@ -185,6 +188,103 @@ public final class MarketSync {
                         reply(player, TradeResult.ok(symbol + " " + com.surilexa.stockmarket.trade.Money.usd(quote.get().price())));
                     }
                 })));
+    }
+
+    private static final Map<java.util.UUID, Long> lastSearch = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Map<java.util.UUID, long[]> chartBudget = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** At most 8 chart requests per player every 2 seconds (switching tabs quickly is fine, flooding is not). */
+    private static boolean allowChart(ServerPlayer player) {
+        long now = System.currentTimeMillis();
+        long[] b = chartBudget.computeIfAbsent(player.getUUID(), k -> new long[]{now, 0});
+        synchronized (b) {
+            if (now - b[0] > 2000) {
+                b[0] = now;
+                b[1] = 0;
+            }
+            return ++b[1] <= 8;
+        }
+    }
+
+    /** True at most every {@code ms} per player, so a client can't flood the server or the API. */
+    private static boolean allow(Map<java.util.UUID, Long> last, ServerPlayer player, long ms) {
+        long now = System.currentTimeMillis();
+        Long prev = last.get(player.getUUID());
+        if (prev != null && now - prev < ms) return false;
+        last.put(player.getUUID(), now);
+        return true;
+    }
+
+    public static void handleSearch(ServerPlayer player, Payloads.SearchRequest request) {
+        String query = request.query().trim();
+        if (query.isEmpty() || !allow(lastSearch, player, 500)) return;
+        java.util.concurrent.CompletableFuture.supplyAsync(() -> search(query)).whenComplete((results, error) ->
+                player.level().getServer().execute(() -> {
+                    if (error != null) {
+                        StockMarket.LOG.error("Search failed for \"{}\"", query, error);
+                        reply(player, TradeResult.fail("Search failed, try again"));
+                    } else if (!player.hasDisconnected()) {
+                        Services.NETWORK.sendToPlayer(player, results);
+                    }
+                }));
+    }
+
+    /** Runs a name search and attaches cached prices. Safe to call from any thread. */
+    public static Payloads.SearchResults search(String query) {
+        List<Payloads.SearchGroup> groups = new ArrayList<>();
+        Map<String, Quote> quotes = PriceService.getIfRunning().map(PriceService::snapshot).orElse(Map.of());
+        for (com.surilexa.stockmarket.market.search.SymbolSearch.Group g :
+                com.surilexa.stockmarket.market.search.SymbolSearch.search(
+                        com.surilexa.stockmarket.market.search.SymbolDirectory.index(), query, 5)) {
+            List<Payloads.SearchMatch> matches = new ArrayList<>();
+            for (com.surilexa.stockmarket.market.search.SymbolSearch.Match m : g.matches()) {
+                Quote q = quotes.get(m.info().symbol());
+                matches.add(new Payloads.SearchMatch(m.info().symbol(), m.info().name(), q != null ? q.price() : 0, m.exact()));
+            }
+            // A ticker the list doesn't know yet (a new listing) can still be looked up directly.
+            String asSymbol = StockConfig.normalizeSymbol(g.term());
+            if (asSymbol != null && matches.stream().noneMatch(m -> m.symbol().equals(asSymbol) || m.exact()) && g.term().length() <= 5
+                    && !g.term().contains(" ")) {
+                matches.add(new Payloads.SearchMatch(asSymbol, "Look up ticker " + asSymbol, 0, false));
+            }
+            groups.add(new Payloads.SearchGroup(g.term(), matches));
+        }
+        return new Payloads.SearchResults(query, groups);
+    }
+
+    public static void handleChart(ServerPlayer player, Payloads.ChartRequest request) {
+        String symbol = StockConfig.normalizeSymbol(request.symbol());
+        if (symbol == null || !allowChart(player)) return;
+        PriceService.getIfRunning().ifPresent(prices -> prices.chart(symbol, request.range()).whenComplete((chart, error) ->
+                player.level().getServer().execute(() -> {
+                    if (error != null || chart == null || player.hasDisconnected()) return;
+                    Services.NETWORK.sendToPlayer(player, new Payloads.ChartData(chart.symbol(), chart.range(), chart.baseline(),
+                            chart.times(), chart.values(), chart.note()));
+                })));
+    }
+
+    private static final Map<java.util.UUID, Long> lastNews = new java.util.concurrent.ConcurrentHashMap<>();
+
+    public static void handleNews(ServerPlayer player, Payloads.NewsRequest request) {
+        String raw = request.symbol().trim();
+        String symbol = raw.isEmpty() ? "" : StockConfig.normalizeSymbol(raw);
+        if (symbol == null || !allow(lastNews, player, 1000)) return;
+        PriceService.getIfRunning().ifPresent(prices -> prices.news(symbol).whenComplete((news, error) ->
+                player.level().getServer().execute(() -> {
+                    if (error != null || news == null || player.hasDisconnected()) return;
+                    List<Payloads.NewsItem> items = new ArrayList<>();
+                    for (com.surilexa.stockmarket.market.NewsService.Item i : news.items()) {
+                        items.add(new Payloads.NewsItem(i.headline(), i.source(), i.url(), i.time(), i.related(), i.summary()));
+                    }
+                    Services.NETWORK.sendToPlayer(player, new Payloads.NewsData(news.symbol(), movers(news.gainers()),
+                            movers(news.losers()), news.moversNote(), items, news.error()));
+                })));
+    }
+
+    private static List<Payloads.Mover> movers(List<com.surilexa.stockmarket.market.NewsService.Mover> list) {
+        List<Payloads.Mover> out = new ArrayList<>();
+        for (var m : list) out.add(new Payloads.Mover(m.symbol(), m.name(), m.price(), m.changePercent()));
+        return out;
     }
 
     public static void handleSyncRequest(ServerPlayer player) {

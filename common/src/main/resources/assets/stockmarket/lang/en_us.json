@@ -17,6 +17,7 @@
   "screen.stockmarket.not_owned": "You don't own this stock",
   "screen.stockmarket.trading_closed": "Trading opens when the market does",
   "key.stockmarket.open_phone": "Open Phone",
+  "itemGroup.stockmarket": "Stock Market",
   "item.stockmarket.phone": "Phone",
   "block.stockmarket.computer": "Computer",
   "screen.stockmarket.phone": "Phone",
@@ -30,7 +31,7 @@
   "screen.stockmarket.tab.market": "Market",
   "screen.stockmarket.tab.bank": "Bank",
   "screen.stockmarket.search": "Search",
-  "screen.stockmarket.search_hint": "Ticker, e.g. AAPL",
+  "screen.stockmarket.search_hint": "Company or ticker",
   "screen.stockmarket.go": "Go",
   "screen.stockmarket.filter.all": "All",
   "screen.stockmarket.filter.up": "Up",
@@ -45,5 +46,14 @@
   "screen.stockmarket.looking_up": "Looking up...",
   "screen.stockmarket.no_chart": "No chart data yet",
   "screen.stockmarket.exchange_off": "The emerald exchange is turned off on this server.",
-  "screen.stockmarket.no_activity": "No activity yet."
+  "screen.stockmarket.no_activity": "No activity yet.",
+  "screen.stockmarket.searching": "Searching...",
+  "screen.stockmarket.tab.news": "News",
+  "screen.stockmarket.filter.lists": "Lists",
+  "screen.stockmarket.filter.all.tip": "Show every stock",
+  "screen.stockmarket.filter.up.tip": "Gaining today",
+  "screen.stockmarket.filter.down.tip": "Falling today",
+  "screen.stockmarket.filter.mine.tip": "Stocks you own",
+  "screen.stockmarket.filter.lists.tip": "My lists. Search a few companies at once (like apple nvidia google), then click Save as list",
+  "screen.stockmarket.news.market": "Market news"
 }

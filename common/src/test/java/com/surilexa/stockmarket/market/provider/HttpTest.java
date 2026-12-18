@@ -22,6 +22,25 @@ class HttpTest {
     }
 
     @Test
+    void allowsHistoryAndSymbolLists() {
+        assertTrue(ok("https://finnhub.io/api/v1/stock/symbol?exchange=US"));
+        assertTrue(ok("https://data.alpaca.markets/v2/stocks/bars?symbols=AAPL&timeframe=1Day"));
+        assertTrue(ok("https://paper-api.alpaca.markets/v2/assets?status=active"));
+        assertFalse(ok("https://paper-api.alpaca.markets/v2/assets/AAPL/orders"));
+        assertFalse(ok("https://api.alpaca.markets/v2/assets"));
+    }
+
+    @Test
+    void allowsNewsAndMovers() {
+        assertTrue(ok("https://finnhub.io/api/v1/news?category=general"));
+        assertTrue(ok("https://finnhub.io/api/v1/company-news?symbol=NVDA&from=2026-12-01&to=2026-12-18"));
+        assertTrue(ok("https://data.alpaca.markets/v1beta1/news?symbols=NVDA&limit=20"));
+        assertTrue(ok("https://data.alpaca.markets/v1beta1/screener/stocks/movers?top=10"));
+        assertFalse(ok("https://paper-api.alpaca.markets/v1beta1/news"));
+        assertFalse(ok("https://data.alpaca.markets/v1beta1/screener/stocks/most-actives/orders"));
+    }
+
+    @Test
     void refusesTradingAndAccountEndpoints() {
         assertFalse(ok("https://paper-api.alpaca.markets/v2/orders"));
         assertFalse(ok("https://api.alpaca.markets/v2/orders"));

@@ -67,7 +67,7 @@ public final class Http {
     }
 
     /**
-     * True only for the price, status and clock endpoints this mod reads. Notably excludes
+     * True only for the price, history, news, movers, symbol list, status and clock endpoints this mod reads. Notably excludes
      * Alpaca's orders, positions and account endpoints, so real trades are impossible even if
      * someone configures live brokerage keys.
      */
@@ -76,9 +76,12 @@ public final class Http {
         String host = uri.getHost().toLowerCase(java.util.Locale.ROOT);
         String path = uri.getPath() == null ? "" : uri.getPath();
         return switch (host) {
-            case "finnhub.io" -> path.equals("/api/v1/quote") || path.equals("/api/v1/stock/market-status");
-            case "data.alpaca.markets" -> path.equals("/v2/stocks/snapshots");
-            case "paper-api.alpaca.markets" -> path.equals("/v2/clock");
+            case "finnhub.io" -> path.equals("/api/v1/quote") || path.equals("/api/v1/stock/market-status")
+                    || path.equals("/api/v1/stock/symbol") || path.equals("/api/v1/news") || path.equals("/api/v1/company-news");
+            case "data.alpaca.markets" -> path.equals("/v2/stocks/snapshots") || path.equals("/v2/stocks/bars")
+                    || path.equals("/v1beta1/news") || path.equals("/v1beta1/screener/stocks/movers");
+            // The asset list is public reference data (names and tickers); orders, positions and account stay refused.
+            case "paper-api.alpaca.markets" -> path.equals("/v2/clock") || path.equals("/v2/assets");
             default -> false;
         };
     }

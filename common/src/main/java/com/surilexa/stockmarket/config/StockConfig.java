@@ -100,15 +100,20 @@ public final class StockConfig {
         config.sanitize();
         // Write back so new options appear in existing files.
         try {
-            Files.createDirectories(configDir);
-            try (Writer writer = Files.newBufferedWriter(file)) {
-                GSON.toJson(config, writer);
-            }
+            config.save(configDir);
         } catch (IOException e) {
             StockMarket.LOG.warn("Could not write {}", file, e);
         }
         instance = config;
         return config;
+    }
+
+    /** Writes this config to {@code config/stockmarket-server.json}. */
+    public void save(Path configDir) throws IOException {
+        Files.createDirectories(configDir);
+        try (Writer writer = Files.newBufferedWriter(configDir.resolve(FILE_NAME))) {
+            GSON.toJson(this, writer);
+        }
     }
 
     private StockConfig sanitize() {

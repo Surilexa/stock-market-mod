@@ -29,4 +29,9 @@ public final class ModContent {
         COMPUTER_ITEM = Services.REGISTRY.registerItem("computer",
                 props -> new BlockItem(COMPUTER.get(), props), () -> new Item.Properties().useBlockDescriptionPrefix());
     }
+
+    /** Everything shown in the mod's own creative tab, in order. */
+    public static java.util.List<Item> tabItems() {
+        return java.util.List.of(PHONE.get(), COMPUTER_ITEM.get());
+    }
 }

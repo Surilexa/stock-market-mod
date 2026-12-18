@@ -3,8 +3,11 @@ package com.surilexa.stockmarket;
 import com.surilexa.stockmarket.command.StockCommands;
 import com.surilexa.stockmarket.content.ModContent;
 import com.surilexa.stockmarket.platform.NeoForgeRegistryHelper;
-import net.minecraft.world.item.CreativeModeTabs;
-import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.CreativeModeTab;
+import net.minecraft.world.item.ItemStack;
+import net.neoforged.neoforge.registries.DeferredRegister;
 import com.surilexa.stockmarket.network.MarketSync;
 import com.surilexa.stockmarket.network.Payloads;
 import net.minecraft.server.level.ServerPlayer;
@@ -21,15 +24,19 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
 @Mod(StockMarket.MOD_ID)
 public class StockMarketNeoForge {
+    private static final DeferredRegister<CreativeModeTab> TABS = DeferredRegister.create(Registries.CREATIVE_MODE_TAB, StockMarket.MOD_ID);
+
     public StockMarketNeoForge(IEventBus modBus) {
         StockMarket.init();
         ModContent.register();
         NeoForgeRegistryHelper.attach(modBus);
         modBus.addListener(StockMarketNeoForge::registerPayloads);
-        modBus.addListener((BuildCreativeModeTabContentsEvent e) -> {
-            if (e.getTabKey() == CreativeModeTabs.TOOLS_AND_UTILITIES) e.accept(ModContent.PHONE.get());
-            if (e.getTabKey() == CreativeModeTabs.FUNCTIONAL_BLOCKS) e.accept(ModContent.COMPUTER_ITEM.get());
-        });
+        TABS.register(StockMarket.MOD_ID, () -> CreativeModeTab.builder()
+                .title(Component.translatable("itemGroup.stockmarket"))
+                .icon(() -> new ItemStack(ModContent.PHONE.get()))
+                .displayItems((params, out) -> ModContent.tabItems().forEach(out::accept))
+                .build());
+        TABS.register(modBus);
 
         NeoForge.EVENT_BUS.addListener((RegisterCommandsEvent e) -> StockCommands.register(e.getDispatcher()));
         NeoForge.EVENT_BUS.addListener((ServerStartingEvent e) -> ServerHooks.onServerStarting(e.getServer()));
@@ -41,12 +48,21 @@ public class StockMarketNeoForge {
     }
 
     private static void registerPayloads(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar("2");
+        PayloadRegistrar registrar = event.registrar("4");
         registrar.playToClient(Payloads.MarketSnapshot.TYPE, Payloads.MarketSnapshot.CODEC);
         registrar.playToClient(Payloads.Portfolio.TYPE, Payloads.Portfolio.CODEC);
         registrar.playToClient(Payloads.TradeFeedback.TYPE, Payloads.TradeFeedback.CODEC);
         registrar.playToClient(Payloads.OpenScreen.TYPE, Payloads.OpenScreen.CODEC);
         registrar.playToClient(Payloads.PriceHistory.TYPE, Payloads.PriceHistory.CODEC);
+        registrar.playToClient(Payloads.SearchResults.TYPE, Payloads.SearchResults.CODEC);
+        registrar.playToClient(Payloads.ChartData.TYPE, Payloads.ChartData.CODEC);
+        registrar.playToClient(Payloads.NewsData.TYPE, Payloads.NewsData.CODEC);
+        registrar.playToServer(Payloads.NewsRequest.TYPE, Payloads.NewsRequest.CODEC,
+                (p, ctx) -> MarketSync.handleNews((ServerPlayer) ctx.player(), p));
+        registrar.playToServer(Payloads.SearchRequest.TYPE, Payloads.SearchRequest.CODEC,
+                (p, ctx) -> MarketSync.handleSearch((ServerPlayer) ctx.player(), p));
+        registrar.playToServer(Payloads.ChartRequest.TYPE, Payloads.ChartRequest.CODEC,
+                (p, ctx) -> MarketSync.handleChart((ServerPlayer) ctx.player(), p));
         registrar.playToServer(Payloads.LookupRequest.TYPE, Payloads.LookupRequest.CODEC,
                 (p, ctx) -> MarketSync.handleLookup((ServerPlayer) ctx.player(), p));
         // Handlers run on the server thread by default.

@@ -72,6 +72,42 @@ public final class FinnhubProvider implements MarketDataProvider {
         return new MarketStatus(open, session, System.currentTimeMillis());
     }
 
+    @Override
+    public java.util.List<com.surilexa.stockmarket.market.search.SymbolInfo> fetchSymbols() throws ProviderException {
+        JsonElement json = Http.getJson(BASE + "/stock/symbol?exchange=US", Map.of("X-Finnhub-Token", key()));
+        if (!json.isJsonArray()) throw new ProviderException("Unexpected symbol list response");
+        java.util.List<com.surilexa.stockmarket.market.search.SymbolInfo> out = new java.util.ArrayList<>();
+        for (JsonElement e : json.getAsJsonArray()) {
+            if (!e.isJsonObject()) continue;
+            JsonObject o = e.getAsJsonObject();
+            String symbol = str(o, "symbol");
+            String type = str(o, "type").toLowerCase(java.util.Locale.ROOT);
+            if (symbol.isEmpty() || symbol.length() > 10) continue;
+            // Leave out warrants, units, rights, preferred shares and mutual funds; people search for stocks and ETFs.
+            if (type.contains("wrt") || type.contains("unit") || type.contains("right") || type.contains("pref")
+                    || type.contains("open-end") || type.contains("mutual")) continue;
+            out.add(new com.surilexa.stockmarket.market.search.SymbolInfo(symbol, prettyName(str(o, "description")), null, false));
+        }
+        return out;
+    }
+
+    private static String str(JsonObject o, String field) {
+        JsonElement e = o.get(field);
+        return e == null || e.isJsonNull() ? "" : e.getAsString().trim();
+    }
+
+    /** "NVIDIA CORP" becomes "Nvidia Corp" so long lists are easier to read. Mixed-case names are kept. */
+    static String prettyName(String name) {
+        if (name.isEmpty() || !name.equals(name.toUpperCase(java.util.Locale.ROOT))) return name;
+        StringBuilder out = new StringBuilder(name.length());
+        boolean start = true;
+        for (char c : name.toCharArray()) {
+            out.append(start ? c : Character.toLowerCase(c));
+            start = !Character.isLetterOrDigit(c) && c != '\'';
+        }
+        return out.toString();
+    }
+
     private static String key() {
         return StockConfig.get().finnhubApiKey.trim();
     }

@@ -17,6 +17,10 @@ public final class ClientMarketData {
     private static boolean feedbackSuccess;
     private static long feedbackAt;
     private static Map<String, float[]> history = Map.of();
+    private static final Map<String, Payloads.ChartData> charts = new HashMap<>();
+    private static final Map<String, Long> chartReceivedAt = new HashMap<>();
+    private static final Map<String, Long> chartRequestedAt = new HashMap<>();
+    private static final long[] CHART_REFRESH_MS = {60_000, 300_000, 900_000, 3_600_000};
 
     private ClientMarketData() {}
 
@@ -37,6 +41,64 @@ public final class ClientMarketData {
         return points == null ? new float[0] : points;
     }
 
+    public static void onChart(Payloads.ChartData c) {
+        String key = c.symbol() + "|" + c.range();
+        charts.put(key, c);
+        chartReceivedAt.put(key, System.currentTimeMillis());
+    }
+
+    /**
+     * The latest chart for the symbol and range, or null while it loads. Asks the server for it when
+     * missing or old, at most every few seconds, so this can be called every frame.
+     */
+    public static Payloads.ChartData chart(String symbol, int range) {
+        String key = symbol + "|" + range;
+        long now = System.currentTimeMillis();
+        Long received = chartReceivedAt.get(key);
+        boolean stale = received == null || now - received > CHART_REFRESH_MS[Math.max(0, Math.min(3, range))];
+        Long requested = chartRequestedAt.get(key);
+        if (stale && (requested == null || now - requested > 5000)) {
+            chartRequestedAt.put(key, now);
+            com.surilexa.stockmarket.platform.Services.NETWORK.sendToServer(new Payloads.ChartRequest(symbol, range));
+        }
+        return charts.get(key);
+    }
+
+    private static final Map<String, Payloads.NewsData> news = new HashMap<>();
+    private static final Map<String, Long> newsReceivedAt = new HashMap<>();
+    private static final Map<String, Long> newsRequestedAt = new HashMap<>();
+
+    public static void onNews(Payloads.NewsData n) {
+        news.put(n.symbol(), n);
+        newsReceivedAt.put(n.symbol(), System.currentTimeMillis());
+    }
+
+    /** Headlines for a stock, or the market when {@code symbol} is empty. Asks the server when missing or older than 5 minutes. */
+    public static Payloads.NewsData news(String symbol) {
+        long now = System.currentTimeMillis();
+        Long received = newsReceivedAt.get(symbol);
+        Long requested = newsRequestedAt.get(symbol);
+        if ((received == null || now - received > 300_000) && (requested == null || now - requested > 10_000)) {
+            newsRequestedAt.put(symbol, now);
+            com.surilexa.stockmarket.platform.Services.NETWORK.sendToServer(new Payloads.NewsRequest(symbol));
+        }
+        return news.get(symbol);
+    }
+
+    /** Whether trade amounts are typed in dollars (true) or shares. Shared by the Phone and the Computer. */
+    public static boolean dollarMode = true;
+
+    public static void onSearchResults(Payloads.SearchResults r) {
+        if (Minecraft.getInstance().gui.screen() instanceof SearchResultsListener listener) {
+            listener.onSearchResults(r);
+        }
+    }
+
+    /** A screen that shows search results. */
+    public interface SearchResultsListener {
+        void onSearchResults(Payloads.SearchResults results);
+    }
+
     public static List<Payloads.Activity> activity() {
         return portfolio == null ? List.of() : portfolio.history();
     }
@@ -51,7 +113,7 @@ public final class ClientMarketData {
         feedbackAt = System.currentTimeMillis();
         // If the screen isn't open, show it above the hotbar instead.
         Minecraft mc = Minecraft.getInstance();
-        if (!(mc.gui.screen() instanceof StockScreen) && mc.player != null) {
+        if (!(mc.gui.screen() instanceof StockScreen) && !(mc.gui.screen() instanceof PhoneScreen) && mc.player != null) {
             mc.player.sendOverlayMessage(net.minecraft.network.chat.Component.literal(f.message()));
         }
     }
@@ -62,6 +124,12 @@ public final class ClientMarketData {
         portfolio = null;
         bySymbol = Map.of();
         history = Map.of();
+        charts.clear();
+        chartReceivedAt.clear();
+        chartRequestedAt.clear();
+        news.clear();
+        newsReceivedAt.clear();
+        newsRequestedAt.clear();
         feedback = "";
     }
 

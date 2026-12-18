@@ -6,8 +6,12 @@ import com.surilexa.stockmarket.network.MarketSync;
 import com.surilexa.stockmarket.network.Payloads;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
-import net.fabricmc.fabric.api.creativetab.v1.CreativeModeTabEvents;
-import net.minecraft.world.item.CreativeModeTabs;
+import net.fabricmc.fabric.api.creativetab.v1.FabricCreativeModeTab;
+import net.minecraft.core.Registry;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.item.ItemStack;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
@@ -19,14 +23,24 @@ public class StockMarketFabric implements ModInitializer {
     public void onInitialize() {
         StockMarket.init();
         ModContent.register();
-        CreativeModeTabEvents.modifyOutputEvent(CreativeModeTabs.TOOLS_AND_UTILITIES).register(out -> out.accept(ModContent.PHONE.get()));
-        CreativeModeTabEvents.modifyOutputEvent(CreativeModeTabs.FUNCTIONAL_BLOCKS).register(out -> out.accept(ModContent.COMPUTER_ITEM.get()));
+        Registry.register(BuiltInRegistries.CREATIVE_MODE_TAB, Identifier.fromNamespaceAndPath(StockMarket.MOD_ID, StockMarket.MOD_ID),
+                FabricCreativeModeTab.builder()
+                        .title(Component.translatable("itemGroup.stockmarket"))
+                        .icon(() -> new ItemStack(ModContent.PHONE.get()))
+                        .displayItems((params, out) -> ModContent.tabItems().forEach(out::accept))
+                        .build());
 
         PayloadTypeRegistry.clientboundPlay().register(Payloads.MarketSnapshot.TYPE, Payloads.MarketSnapshot.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Payloads.Portfolio.TYPE, Payloads.Portfolio.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Payloads.TradeFeedback.TYPE, Payloads.TradeFeedback.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Payloads.OpenScreen.TYPE, Payloads.OpenScreen.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Payloads.PriceHistory.TYPE, Payloads.PriceHistory.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(Payloads.SearchResults.TYPE, Payloads.SearchResults.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(Payloads.ChartData.TYPE, Payloads.ChartData.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(Payloads.NewsData.TYPE, Payloads.NewsData.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(Payloads.NewsRequest.TYPE, Payloads.NewsRequest.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(Payloads.SearchRequest.TYPE, Payloads.SearchRequest.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(Payloads.ChartRequest.TYPE, Payloads.ChartRequest.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Payloads.LookupRequest.TYPE, Payloads.LookupRequest.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Payloads.TradeRequest.TYPE, Payloads.TradeRequest.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Payloads.ExchangeRequest.TYPE, Payloads.ExchangeRequest.CODEC);
@@ -36,6 +50,9 @@ public class StockMarketFabric implements ModInitializer {
         ServerPlayNetworking.registerGlobalReceiver(Payloads.TradeRequest.TYPE, (p, ctx) -> MarketSync.handleTrade(ctx.player(), p));
         ServerPlayNetworking.registerGlobalReceiver(Payloads.ExchangeRequest.TYPE, (p, ctx) -> MarketSync.handleExchange(ctx.player(), p));
         ServerPlayNetworking.registerGlobalReceiver(Payloads.LookupRequest.TYPE, (p, ctx) -> MarketSync.handleLookup(ctx.player(), p));
+        ServerPlayNetworking.registerGlobalReceiver(Payloads.SearchRequest.TYPE, (p, ctx) -> MarketSync.handleSearch(ctx.player(), p));
+        ServerPlayNetworking.registerGlobalReceiver(Payloads.ChartRequest.TYPE, (p, ctx) -> MarketSync.handleChart(ctx.player(), p));
+        ServerPlayNetworking.registerGlobalReceiver(Payloads.NewsRequest.TYPE, (p, ctx) -> MarketSync.handleNews(ctx.player(), p));
         ServerPlayNetworking.registerGlobalReceiver(Payloads.SyncRequest.TYPE, (p, ctx) -> MarketSync.handleSyncRequest(ctx.player()));
 
         CommandRegistrationCallback.EVENT.register((dispatcher, context, selection) -> StockCommands.register(dispatcher));

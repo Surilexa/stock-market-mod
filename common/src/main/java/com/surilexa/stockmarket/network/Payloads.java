@@ -23,16 +23,26 @@ public final class Payloads {
     // ------------------------------------------------------------------------- server -> client
 
     /** One row of the price board. */
-    public record QuoteEntry(String symbol, double price, double previousClose, long timestamp) {
+    public record QuoteEntry(String symbol, String name, double price, double previousClose, double open, double high,
+                             double low, long timestamp) {
         static QuoteEntry read(FriendlyByteBuf buf) {
-            return new QuoteEntry(buf.readUtf(16), buf.readDouble(), buf.readDouble(), buf.readLong());
+            return new QuoteEntry(buf.readUtf(16), buf.readUtf(96), buf.readDouble(), buf.readDouble(), buf.readDouble(),
+                    buf.readDouble(), buf.readDouble(), buf.readLong());
         }
 
         void write(FriendlyByteBuf buf) {
             buf.writeUtf(symbol, 16);
+            buf.writeUtf(name.length() > 96 ? name.substring(0, 96) : name, 96);
             buf.writeDouble(price);
             buf.writeDouble(previousClose);
+            buf.writeDouble(open);
+            buf.writeDouble(high);
+            buf.writeDouble(low);
             buf.writeLong(timestamp);
+        }
+
+        public double change() {
+            return previousClose > 0 ? price - previousClose : 0;
         }
 
         public double changePercent() {
@@ -191,6 +201,153 @@ public final class Payloads {
         }
     }
 
+    /** One search result. {@code price} is 0 when the server has no price for it yet. */
+    public record SearchMatch(String symbol, String name, double price, boolean exact) {}
+
+    /** The results for one company in a search. */
+    public record SearchGroup(String term, List<SearchMatch> matches) {}
+
+    /** Answer to a {@link SearchRequest}: one group per company typed, in order. */
+    public record SearchResults(String query, List<SearchGroup> groups) implements CustomPacketPayload {
+        public static final Type<SearchResults> TYPE = id("search_results");
+        public static final StreamCodec<FriendlyByteBuf, SearchResults> CODEC = CustomPacketPayload.codec(
+                (p, buf) -> {
+                    buf.writeUtf(p.query, 128);
+                    buf.writeVarInt(p.groups.size());
+                    for (SearchGroup g : p.groups) {
+                        buf.writeUtf(g.term(), 128);
+                        buf.writeVarInt(g.matches().size());
+                        for (SearchMatch m : g.matches()) {
+                            buf.writeUtf(m.symbol(), 16);
+                            buf.writeUtf(m.name().length() > 96 ? m.name().substring(0, 96) : m.name(), 96);
+                            buf.writeDouble(m.price());
+                            buf.writeBoolean(m.exact());
+                        }
+                    }
+                },
+                buf -> {
+                    String query = buf.readUtf(128);
+                    int n = Math.min(buf.readVarInt(), 8);
+                    List<SearchGroup> groups = new ArrayList<>(n);
+                    for (int i = 0; i < n; i++) {
+                        String term = buf.readUtf(128);
+                        int m = Math.min(buf.readVarInt(), 10);
+                        List<SearchMatch> matches = new ArrayList<>(m);
+                        for (int j = 0; j < m; j++) {
+                            matches.add(new SearchMatch(buf.readUtf(16), buf.readUtf(96), buf.readDouble(), buf.readBoolean()));
+                        }
+                        groups.add(new SearchGroup(term, matches));
+                    }
+                    return new SearchResults(query, groups);
+                });
+
+        @Override
+        public Type<SearchResults> type() {
+            return TYPE;
+        }
+    }
+
+    /** A price chart for one stock and range (0 = 1 day, 1 = 1 week, 2 = 1 month, 3 = 1 year). */
+    public record ChartData(String symbol, int range, double baseline, long[] times, float[] values, String note)
+            implements CustomPacketPayload {
+        public static final int MAX_POINTS = 1000;
+        public static final Type<ChartData> TYPE = id("chart_data");
+        public static final StreamCodec<FriendlyByteBuf, ChartData> CODEC = CustomPacketPayload.codec(
+                (p, buf) -> {
+                    buf.writeUtf(p.symbol, 16);
+                    buf.writeVarInt(p.range);
+                    buf.writeDouble(p.baseline);
+                    buf.writeVarInt(p.times.length);
+                    for (long t : p.times) buf.writeLong(t);
+                    buf.writeVarInt(p.values.length);
+                    for (float v : p.values) buf.writeFloat(v);
+                    buf.writeUtf(p.note, 256);
+                },
+                buf -> {
+                    String symbol = buf.readUtf(16);
+                    int range = buf.readVarInt();
+                    double baseline = buf.readDouble();
+                    int nt = buf.readVarInt();
+                    if (nt > MAX_POINTS) throw new IllegalArgumentException("Too many chart points");
+                    long[] times = new long[nt];
+                    for (int i = 0; i < nt; i++) times[i] = buf.readLong();
+                    int nv = buf.readVarInt();
+                    if (nv > MAX_POINTS) throw new IllegalArgumentException("Too many chart points");
+                    float[] values = new float[nv];
+                    for (int i = 0; i < nv; i++) values[i] = buf.readFloat();
+                    return new ChartData(symbol, range, baseline, times, values, buf.readUtf(256));
+                });
+
+        @Override
+        public Type<ChartData> type() {
+            return TYPE;
+        }
+    }
+
+    /** A news headline. {@code time} is epoch seconds; {@code url} is empty or an https link. */
+    public record NewsItem(String headline, String source, String url, long time, String related, String summary) {}
+
+    /** A top gainer or loser of the day. */
+    public record Mover(String symbol, String name, double price, double changePercent) {}
+
+    /** Headlines (for {@code symbol}, or the market when empty) and today's movers. */
+    public record NewsData(String symbol, List<Mover> gainers, List<Mover> losers, String moversNote, List<NewsItem> items,
+                           String error) implements CustomPacketPayload {
+        public static final Type<NewsData> TYPE = id("news_data");
+        public static final StreamCodec<FriendlyByteBuf, NewsData> CODEC = CustomPacketPayload.codec(
+                (p, buf) -> {
+                    buf.writeUtf(p.symbol, 16);
+                    writeMovers(buf, p.gainers);
+                    writeMovers(buf, p.losers);
+                    buf.writeUtf(p.moversNote, 64);
+                    buf.writeVarInt(p.items.size());
+                    for (NewsItem i : p.items) {
+                        buf.writeUtf(i.headline(), 256);
+                        buf.writeUtf(i.source(), 64);
+                        buf.writeUtf(i.url(), 512);
+                        buf.writeLong(i.time());
+                        buf.writeUtf(i.related(), 64);
+                        buf.writeUtf(i.summary(), 512);
+                    }
+                    buf.writeUtf(p.error.length() > 200 ? p.error.substring(0, 200) : p.error, 256);
+                },
+                buf -> {
+                    String symbol = buf.readUtf(16);
+                    List<Mover> gainers = readMovers(buf);
+                    List<Mover> losers = readMovers(buf);
+                    String note = buf.readUtf(64);
+                    int n = Math.min(buf.readVarInt(), 50);
+                    List<NewsItem> items = new ArrayList<>(n);
+                    for (int i = 0; i < n; i++) {
+                        items.add(new NewsItem(buf.readUtf(256), buf.readUtf(64), buf.readUtf(512), buf.readLong(),
+                                buf.readUtf(64), buf.readUtf(512)));
+                    }
+                    return new NewsData(symbol, gainers, losers, note, items, buf.readUtf(256));
+                });
+
+        private static void writeMovers(FriendlyByteBuf buf, List<Mover> movers) {
+            buf.writeVarInt(movers.size());
+            for (Mover m : movers) {
+                buf.writeUtf(m.symbol(), 16);
+                buf.writeUtf(m.name().length() > 96 ? m.name().substring(0, 96) : m.name(), 96);
+                buf.writeDouble(m.price());
+                buf.writeDouble(m.changePercent());
+            }
+        }
+
+        private static List<Mover> readMovers(FriendlyByteBuf buf) {
+            int n = Math.min(buf.readVarInt(), 20);
+            List<Mover> out = new ArrayList<>(n);
+            for (int i = 0; i < n; i++) out.add(new Mover(buf.readUtf(16), buf.readUtf(96), buf.readDouble(), buf.readDouble()));
+            return out;
+        }
+
+        @Override
+        public Type<NewsData> type() {
+            return TYPE;
+        }
+    }
+
     /** Tells the client to open a market screen. {@code pos} is the Computer's position, or null. */
     public record OpenScreen(int kind, java.util.Optional<net.minecraft.core.BlockPos> pos) implements CustomPacketPayload {
         public static final int PHONE = 0;
@@ -253,6 +410,46 @@ public final class Payloads {
 
         @Override
         public Type<LookupRequest> type() {
+            return TYPE;
+        }
+    }
+
+    /** Search by ticker or company name, for example "nvidia apple google". */
+    public record SearchRequest(String query) implements CustomPacketPayload {
+        public static final Type<SearchRequest> TYPE = id("search_request");
+        public static final StreamCodec<FriendlyByteBuf, SearchRequest> CODEC = CustomPacketPayload.codec(
+                (p, buf) -> buf.writeUtf(p.query, 128), buf -> new SearchRequest(buf.readUtf(128)));
+
+        @Override
+        public Type<SearchRequest> type() {
+            return TYPE;
+        }
+    }
+
+    /** Ask for a chart. {@code range}: 0 = 1 day, 1 = 1 week, 2 = 1 month, 3 = 1 year. */
+    public record ChartRequest(String symbol, int range) implements CustomPacketPayload {
+        public static final Type<ChartRequest> TYPE = id("chart_request");
+        public static final StreamCodec<FriendlyByteBuf, ChartRequest> CODEC = CustomPacketPayload.codec(
+                (p, buf) -> {
+                    buf.writeUtf(p.symbol, 16);
+                    buf.writeVarInt(p.range);
+                },
+                buf -> new ChartRequest(buf.readUtf(16), buf.readVarInt()));
+
+        @Override
+        public Type<ChartRequest> type() {
+            return TYPE;
+        }
+    }
+
+    /** Ask for headlines for one stock, or market headlines when {@code symbol} is empty. */
+    public record NewsRequest(String symbol) implements CustomPacketPayload {
+        public static final Type<NewsRequest> TYPE = id("news_request");
+        public static final StreamCodec<FriendlyByteBuf, NewsRequest> CODEC = CustomPacketPayload.codec(
+                (p, buf) -> buf.writeUtf(p.symbol, 16), buf -> new NewsRequest(buf.readUtf(16)));
+
+        @Override
+        public Type<NewsRequest> type() {
             return TYPE;
         }
     }

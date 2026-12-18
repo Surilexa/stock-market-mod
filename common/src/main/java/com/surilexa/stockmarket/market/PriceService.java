@@ -48,7 +48,12 @@ public final class PriceService {
     private final AtomicInteger cursor = new AtomicInteger();
     private final ScheduledExecutorService scheduler;
     private final MarketDataProvider finnhub = new FinnhubProvider();
-    private final MarketDataProvider alpaca = new AlpacaProvider();
+    private final AlpacaProvider alpaca = new AlpacaProvider();
+    private final ChartService charts;
+    private final NewsService news;
+    /** One closing price per symbol per day (yyyy-MM-dd), for week, month and year charts without Alpaca. */
+    private final Map<String, java.util.TreeMap<String, Float>> daily = new ConcurrentHashMap<>();
+    private static final int MAX_DAILY = 400;
     private volatile MarketStatus status = MarketStatus.UNKNOWN;
     private volatile String lastError = "";
     private volatile long backoffUntil;
@@ -69,6 +74,8 @@ public final class PriceService {
         });
         executor.setRemoveOnCancelPolicy(true);
         this.scheduler = executor;
+        this.charts = new ChartService(this, alpaca, executor);
+        this.news = new NewsService(this, executor);
     }
 
     public static PriceService get() {
@@ -87,6 +94,7 @@ public final class PriceService {
         PriceService service = new PriceService(worldDataDir.resolve("prices.json"));
         service.loadCache();
         service.watchlist.addAll(StockConfig.get().tickers);
+        com.surilexa.stockmarket.market.search.SymbolDirectory.load(worldDataDir);
         instance = service;
         service.begin();
     }
@@ -110,6 +118,13 @@ public final class PriceService {
             return;
         }
         scheduler.scheduleWithFixedDelay(this::refreshStatusSafely, 0, STATUS_INTERVAL_MS, TimeUnit.MILLISECONDS);
+        scheduler.scheduleWithFixedDelay(() -> {
+            try {
+                com.surilexa.stockmarket.market.search.SymbolDirectory.refreshIfStale(cacheFile.getParent(), List.of(finnhub, alpaca));
+            } catch (RuntimeException e) {
+                StockMarket.LOG.error("Unexpected error while downloading the stock list", e);
+            }
+        }, 15, 6 * 3600, TimeUnit.SECONDS);
         scheduler.scheduleAtFixedRate(this::sampleSafely, 30, SAMPLE_MINUTES * 60L, TimeUnit.SECONDS);
         if (primary().supportsBatch()) {
             scheduler.scheduleWithFixedDelay(this::pollAllSafely, 1, config.pollIntervalSeconds, TimeUnit.SECONDS);
@@ -271,8 +286,14 @@ public final class PriceService {
                 if (points.isEmpty() && q.previousClose() > 0) points.add((float) q.previousClose());
                 points.add((float) q.price());
                 while (points.size() > 120) points.remove(0);
+                java.util.TreeMap<String, Float> closes = daily.computeIfAbsent(symbol, k -> new java.util.TreeMap<>());
+                synchronized (closes) {
+                    closes.put(today, (float) q.price());
+                    while (closes.size() > MAX_DAILY) closes.pollFirstEntry();
+                }
             }
             historyVersion.incrementAndGet();
+            saveCache(); // keep today's chart and daily closes if the server crashes
         } catch (RuntimeException e) {
             StockMarket.LOG.error("Unexpected error while recording price history", e);
         }
@@ -284,6 +305,25 @@ public final class PriceService {
         if (!MarketHours.today().equals(intradayDay)) return copy;
         intraday.forEach((k, v) -> copy.put(k, List.copyOf(v)));
         return copy;
+    }
+
+    /** Recorded daily closes for one symbol, oldest first. A copy. */
+    public java.util.NavigableMap<String, Float> dailyCloses(String symbol) {
+        java.util.TreeMap<String, Float> closes = daily.get(symbol);
+        if (closes == null) return new java.util.TreeMap<>();
+        synchronized (closes) {
+            return new java.util.TreeMap<>(closes);
+        }
+    }
+
+    /** A price chart for the range ({@link ChartService#DAY} to {@link ChartService#YEAR}). */
+    public CompletableFuture<ChartService.Chart> chart(String symbol, int range) {
+        return charts.chart(symbol, range);
+    }
+
+    /** Headlines for one stock, or market headlines when {@code symbol} is empty, plus today's movers. */
+    public CompletableFuture<NewsService.News> news(String symbol) {
+        return news.news(symbol);
     }
 
     public long historyVersion() {
@@ -380,6 +420,32 @@ public final class PriceService {
 
     private record SavedIntraday(String day, Map<String, List<Float>> points) {}
 
+    private Path dailyFile() {
+        return cacheFile.resolveSibling("prices-daily.json");
+    }
+
+    private void loadDaily() {
+        Path file = dailyFile();
+        if (!Files.exists(file)) return;
+        try (Reader reader = Files.newBufferedReader(file)) {
+            Map<String, java.util.TreeMap<String, Float>> saved = GSON.fromJson(reader,
+                    new TypeToken<Map<String, java.util.TreeMap<String, Float>>>() {}.getType());
+            if (saved != null) saved.forEach((k, v) -> { if (k != null && v != null) daily.put(k, v); });
+        } catch (IOException | RuntimeException e) {
+            StockMarket.LOG.warn("Could not read daily price history", e);
+        }
+    }
+
+    private void saveDaily() {
+        Map<String, java.util.TreeMap<String, Float>> copy = new java.util.TreeMap<>();
+        daily.keySet().forEach(k -> copy.put(k, new java.util.TreeMap<>(dailyCloses(k))));
+        try (Writer writer = Files.newBufferedWriter(dailyFile())) {
+            GSON.toJson(copy, writer);
+        } catch (IOException e) {
+            StockMarket.LOG.warn("Could not save daily price history", e);
+        }
+    }
+
     private void loadIntraday() {
         Path file = intradayFile();
         if (!Files.exists(file)) return;
@@ -404,6 +470,7 @@ public final class PriceService {
 
     private void loadCache() {
         loadIntraday();
+        loadDaily();
         if (!Files.exists(cacheFile)) return;
         try (Reader reader = Files.newBufferedReader(cacheFile)) {
             Map<String, Quote> saved = GSON.fromJson(reader, new TypeToken<Map<String, Quote>>() {}.getType());
@@ -424,6 +491,7 @@ public final class PriceService {
                 GSON.toJson(new java.util.TreeMap<>(quotes), writer);
             }
             saveIntraday();
+            saveDaily();
         } catch (IOException e) {
             StockMarket.LOG.warn("Could not save cached prices", e);
         }

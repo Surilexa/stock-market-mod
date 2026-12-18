@@ -20,6 +20,11 @@ public interface MarketDataProvider {
 
     MarketStatus fetchMarketStatus() throws ProviderException;
 
+    /** Every US stock the provider knows, with company names, for name search. Empty if not supported. */
+    default java.util.List<com.surilexa.stockmarket.market.search.SymbolInfo> fetchSymbols() throws ProviderException {
+        return java.util.List.of();
+    }
+
     class ProviderException extends Exception {
         private final boolean rateLimited;
 
