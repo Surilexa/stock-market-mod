@@ -15,6 +15,9 @@
     "entrypoints": {
         "main": [
             "com.surilexa.stockmarket.StockMarketFabric"
+        ],
+        "client": [
+            "com.surilexa.stockmarket.StockMarketFabricClient"
         ]
     },
     "depends": {

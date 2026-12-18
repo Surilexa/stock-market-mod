@@ -1,0 +1,20 @@
+{
+  "key.stockmarket.open": "Open Stock Market",
+  "key.category.stockmarket.stockmarket": "Stock Market",
+  "screen.stockmarket.title": "Stock Market",
+  "screen.stockmarket.amount": "Amount",
+  "screen.stockmarket.amount_hint": "10, 2.5, $500 or all",
+  "screen.stockmarket.buy": "Buy",
+  "screen.stockmarket.sell": "Sell",
+  "screen.stockmarket.sell_all": "Sell all",
+  "screen.stockmarket.deposit_all": "Deposit all",
+  "screen.stockmarket.withdraw_one": "Withdraw 1",
+  "screen.stockmarket.withdraw_stack": "Withdraw 64",
+  "screen.stockmarket.waiting": "Connecting...",
+  "screen.stockmarket.open": "MARKET OPEN",
+  "screen.stockmarket.closed": "MARKET CLOSED",
+  "screen.stockmarket.no_prices": "No prices yet. The server owner needs to add a market data API key.",
+  "screen.stockmarket.pick": "Pick a stock on the left to trade it.",
+  "screen.stockmarket.not_owned": "You don't own this stock",
+  "screen.stockmarket.trading_closed": "Trading opens when the market does"
+}

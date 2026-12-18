@@ -1,6 +1,7 @@
 package com.surilexa.stockmarket.platform;
 
 import com.surilexa.stockmarket.StockMarket;
+import com.surilexa.stockmarket.platform.services.INetworkHelper;
 import com.surilexa.stockmarket.platform.services.IPlatformHelper;
 
 import java.util.ServiceLoader;
@@ -8,6 +9,7 @@ import java.util.ServiceLoader;
 /** Loads the loader-specific implementation of each platform service via META-INF/services. */
 public final class Services {
     public static final IPlatformHelper PLATFORM = load(IPlatformHelper.class);
+    public static final INetworkHelper NETWORK = load(INetworkHelper.class);
 
     private Services() {}
 

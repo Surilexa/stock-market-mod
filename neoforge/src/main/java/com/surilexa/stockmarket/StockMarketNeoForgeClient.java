@@ -1,0 +1,31 @@
+package com.surilexa.stockmarket;
+
+import com.surilexa.stockmarket.client.ClientMarketData;
+import com.surilexa.stockmarket.client.StockClient;
+import com.surilexa.stockmarket.network.Payloads;
+import net.minecraft.client.Minecraft;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
+import net.neoforged.neoforge.client.network.event.RegisterClientPayloadHandlersEvent;
+import net.neoforged.neoforge.common.NeoForge;
+
+@Mod(value = StockMarket.MOD_ID, dist = Dist.CLIENT)
+public class StockMarketNeoForgeClient {
+    public StockMarketNeoForgeClient(IEventBus modBus) {
+        modBus.addListener((RegisterKeyMappingsEvent e) -> {
+            e.registerCategory(StockClient.CATEGORY);
+            e.register(StockClient.OPEN_SCREEN);
+        });
+        modBus.addListener((RegisterClientPayloadHandlersEvent e) -> {
+            e.register(Payloads.MarketSnapshot.TYPE, (p, ctx) -> ClientMarketData.onSnapshot(p));
+            e.register(Payloads.Portfolio.TYPE, (p, ctx) -> ClientMarketData.onPortfolio(p));
+            e.register(Payloads.TradeFeedback.TYPE, (p, ctx) -> ClientMarketData.onFeedback(p));
+        });
+        NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post e) -> StockClient.tick(Minecraft.getInstance()));
+        NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut e) -> ClientMarketData.clear());
+    }
+}

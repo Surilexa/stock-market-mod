@@ -57,3 +57,16 @@ sourceSets.configureEach {
         }
     }
 }
+
+dependencies {
+    testImplementation(platform('org.junit:junit-bom:5.13.4'))
+    testImplementation('org.junit.jupiter:junit-jupiter')
+    testRuntimeOnly('org.junit.platform:junit-platform-launcher')
+    // Minecraft's libraries are compile-only in common; the pure bookkeeping tests only need these.
+    testRuntimeOnly('com.google.code.gson:gson:2.14.0')
+    testRuntimeOnly('org.slf4j:slf4j-api:2.0.17')
+}
+
+tasks.named('test', Test) {
+    useJUnitPlatform()
+}
