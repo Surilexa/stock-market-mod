@@ -12,6 +12,22 @@ public final class Account {
     /** Profit or loss locked in by selling, in dollars. */
     public BigDecimal realizedProfit = BigDecimal.ZERO;
     public long createdAt = System.currentTimeMillis();
+    /** Most recent trades and exchanges, newest first, capped at {@link #HISTORY_LIMIT}. */
+    public java.util.List<HistoryEntry> history = new java.util.ArrayList<>();
+
+    public static final int HISTORY_LIMIT = 50;
+
+    /**
+     * One line of the Bank tab's activity list.
+     *
+     * @param amount signed dollar change to cash, e.g. "-674.38"
+     */
+    public record HistoryEntry(long time, String action, String detail, String amount) {}
+
+    public void addHistory(HistoryEntry entry) {
+        history.add(0, entry);
+        while (history.size() > HISTORY_LIMIT) history.remove(history.size() - 1);
+    }
 
     public static final class Position {
         public BigDecimal shares = BigDecimal.ZERO;
@@ -29,6 +45,8 @@ public final class Account {
         if (cash == null) cash = BigDecimal.ZERO;
         if (realizedProfit == null) realizedProfit = BigDecimal.ZERO;
         if (positions == null) positions = new TreeMap<>();
+        history = history == null ? new java.util.ArrayList<>() : new java.util.ArrayList<>(history);
+        history.removeIf(java.util.Objects::isNull);
         positions = new TreeMap<>(positions);
         positions.values().removeIf(p -> p == null || p.shares == null || p.shares.signum() <= 0);
         positions.values().forEach(p -> {

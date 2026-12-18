@@ -20,4 +20,9 @@ public final class MarketHours {
         LocalTime t = now.toLocalTime();
         return !t.isBefore(OPEN) && t.isBefore(CLOSE);
     }
+
+    /** Today's date in New York, as yyyy-MM-dd. */
+    public static String today() {
+        return java.time.LocalDate.now(NEW_YORK).toString();
+    }
 }

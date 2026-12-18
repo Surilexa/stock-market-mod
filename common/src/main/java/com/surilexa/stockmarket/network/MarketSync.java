@@ -21,6 +21,7 @@ import java.util.UUID;
 /** Sends prices and portfolios to clients that have the mod, and handles their requests. Server thread only. */
 public final class MarketSync {
     private static long lastSentVersion = -1;
+    private static long lastHistoryVersion = -1;
     private static boolean lastSentOpen;
     private static int ticks;
 
@@ -28,6 +29,7 @@ public final class MarketSync {
 
     public static void reset() {
         lastSentVersion = -1;
+        lastHistoryVersion = -1;
         ticks = 0;
     }
 
@@ -43,6 +45,17 @@ public final class MarketSync {
                     Payloads.MarketSnapshot snapshot = buildSnapshot(prices);
                     for (ServerPlayer player : server.getPlayerList().getPlayers()) {
                         send(player, snapshot);
+                    }
+                }
+            });
+        }
+        if (ticks % 100 == 0) {
+            PriceService.getIfRunning().ifPresent(prices -> {
+                if (prices.historyVersion() != lastHistoryVersion) {
+                    lastHistoryVersion = prices.historyVersion();
+                    Payloads.PriceHistory history = buildHistory(prices);
+                    for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+                        if (Services.NETWORK.canSend(player, Payloads.PriceHistory.TYPE)) Services.NETWORK.sendToPlayer(player, history);
                     }
                 }
             });
@@ -65,7 +78,10 @@ public final class MarketSync {
     }
 
     public static void sendAll(ServerPlayer player) {
-        PriceService.getIfRunning().ifPresent(prices -> send(player, buildSnapshot(prices)));
+        PriceService.getIfRunning().ifPresent(prices -> {
+            send(player, buildSnapshot(prices));
+            if (Services.NETWORK.canSend(player, Payloads.PriceHistory.TYPE)) Services.NETWORK.sendToPlayer(player, buildHistory(prices));
+        });
         sendPortfolio(player);
     }
 
@@ -83,7 +99,20 @@ public final class MarketSync {
                 config.emeraldExchange.dollarsPerEmerald.toPlainString(),
                 TradeService.countEmeralds(player),
                 config.allowFractionalShares,
-                holdings));
+                holdings,
+                account.history.stream()
+                        .map(h -> new Payloads.Activity(h.time(), h.action(), h.detail(), h.amount()))
+                        .toList()));
+    }
+
+    private static Payloads.PriceHistory buildHistory(PriceService prices) {
+        Map<String, float[]> out = new java.util.HashMap<>();
+        prices.intraday().forEach((symbol, points) -> {
+            float[] values = new float[points.size()];
+            for (int i = 0; i < values.length; i++) values[i] = points.get(i);
+            out.put(symbol, values);
+        });
+        return new Payloads.PriceHistory(out);
     }
 
     private static void send(ServerPlayer player, Payloads.MarketSnapshot snapshot) {
@@ -139,6 +168,23 @@ public final class MarketSync {
         }
         sendAll(player);
         Services.NETWORK.sendToPlayer(player, new Payloads.OpenScreen(kind, java.util.Optional.ofNullable(pos)));
+    }
+
+    public static void handleLookup(ServerPlayer player, Payloads.LookupRequest request) {
+        String symbol = StockConfig.normalizeSymbol(request.symbol());
+        if (symbol == null) {
+            reply(player, TradeResult.fail("\"" + request.symbol() + "\" isn't a valid ticker symbol"));
+            return;
+        }
+        PriceService.getIfRunning().ifPresent(prices -> prices.lookup(symbol).whenComplete((quote, error) ->
+                player.level().getServer().execute(() -> {
+                    if (error != null || quote.isEmpty()) {
+                        reply(player, TradeResult.fail("No price found for " + symbol));
+                    } else {
+                        sendAll(player);
+                        reply(player, TradeResult.ok(symbol + " " + com.surilexa.stockmarket.trade.Money.usd(quote.get().price())));
+                    }
+                })));
     }
 
     public static void handleSyncRequest(ServerPlayer player) {

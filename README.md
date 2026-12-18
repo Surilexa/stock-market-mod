@@ -5,8 +5,8 @@ A Minecraft mod for **Fabric and NeoForge** (Minecraft 26.3) that lets players t
 - Live prices from **Finnhub** (with its live trade stream), with **Alpaca** as a fallback
 - Only the server talks to the market data APIs, using the server owner's free API key. Players never need a key
 - Virtual US dollar accounts, with an **emerald bank** to turn profits into emeralds and back
-- `/stock` commands that work even for players without the mod installed
-- A trading screen (press **K**) for players who have the mod on their client
+- A **Phone** for quick trades anywhere, and a **Computer** block with a full split-screen trading desk
+- `/stock` commands for everything the screens can do
 - Accounts and trades are saved per world
 
 ## Virtual money only
@@ -25,7 +25,7 @@ This mod is a game. No real money goes in or out, ever:
 | Loader | Fabric Loader 0.20.1+ and Fabric API | NeoForge 26.3.0.119+ |
 | Java | 25 | 25 |
 
-Put the jar for your loader in the `mods` folder of the **server**. Players who also install it on their client get the trading screen; everyone else can use the commands.
+Put the jar for your loader in the `mods` folder of the **server** and of every **player's client**. The mod adds an item and a block, so players need it installed to join.
 
 ## Server setup
 
@@ -72,6 +72,30 @@ Put the jar for your loader in the `mods` folder of the **server**. Players who 
 
 Your API keys stay on the server. They are never sent to players.
 
+## Phone and Computer
+
+**Phone**: craft from a glass pane, redstone and three iron ingots. Right-click it, or press **K** with a phone anywhere in your inventory. It shows a simple list of stocks (All or My stocks); click one to buy or sell.
+
+```
+ . G .     G = glass pane
+ I R I     I = iron ingot
+ . I .     R = redstone
+```
+
+**Computer**: place it and right-click it. It has three tabs, with a trade ticket on the right that stays open while you browse:
+
+- **Portfolio**: cash, net worth and profit, and a table of your holdings.
+- **Market**: search any ticker, filter by All, Up, Down or Mine, with a small chart per stock.
+- **Bank**: swap emeralds and dollars, and see your recent activity.
+
+```
+ G G G     G = glass pane
+ I E I     E = block of emerald
+ I R I     I = iron ingot, R = redstone
+```
+
+The ticket shows today's price chart (sampled every 5 minutes while the market is open), your position, and Buy, Sell and Sell all buttons. The screen closes if you walk more than 8 blocks away. Ops can open either screen with `/stock open [computer|phone]`.
+
 ## Commands
 
 | Command | |
@@ -86,6 +110,7 @@ Your API keys stay on the server. They are never sent to players.
 | `/stock market` | Market status and data source |
 | `/stock deposit <emeralds\|all>` | Emeralds into dollars |
 | `/stock withdraw <emeralds\|all>` | Dollars into emeralds |
+| `/stock open [computer\|phone]` | Open a trading screen (ops) |
 | `/stock admin reload` | Reload the config (ops) |
 | `/stock admin give\|take <player> <dollars>` | Adjust a balance (ops) |
 | `/stock admin reset <player>` | Reset an account to the starting balance (ops) |
@@ -96,7 +121,7 @@ Your API keys stay on the server. They are never sent to players.
 - `PriceService` runs on background threads on the server. It polls the REST API, listens to the Finnhub websocket, and keeps the latest quote per symbol. If no provider answers, it shows the last known price, which is also saved to `prices.json` so it survives restarts.
 - Trades run on the server thread against the cached price, so every fill is atomic. The server checks everything again, whatever the client sends.
 - Prices and each player's portfolio are sent to clients with the mod through custom network packets, every few seconds while prices change.
-- Data is stored in `<world>/data/stockmarket/`: `accounts.json`, `prices.json` and an append-only `trades.csv`.
+- Data is stored in `<world>/data/stockmarket/`: `accounts.json` (including each player's last 50 actions), `prices.json`, `prices-today.json` (today's chart samples) and an append-only `trades.csv`.
 
 ## Building
 

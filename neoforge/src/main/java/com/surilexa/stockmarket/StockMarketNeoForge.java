@@ -46,6 +46,9 @@ public class StockMarketNeoForge {
         registrar.playToClient(Payloads.Portfolio.TYPE, Payloads.Portfolio.CODEC);
         registrar.playToClient(Payloads.TradeFeedback.TYPE, Payloads.TradeFeedback.CODEC);
         registrar.playToClient(Payloads.OpenScreen.TYPE, Payloads.OpenScreen.CODEC);
+        registrar.playToClient(Payloads.PriceHistory.TYPE, Payloads.PriceHistory.CODEC);
+        registrar.playToServer(Payloads.LookupRequest.TYPE, Payloads.LookupRequest.CODEC,
+                (p, ctx) -> MarketSync.handleLookup((ServerPlayer) ctx.player(), p));
         // Handlers run on the server thread by default.
         registrar.playToServer(Payloads.TradeRequest.TYPE, Payloads.TradeRequest.CODEC,
                 (p, ctx) -> MarketSync.handleTrade((ServerPlayer) ctx.player(), p));

@@ -88,9 +88,23 @@ public final class Payloads {
         }
     }
 
+    public record Activity(long time, String action, String detail, String amount) {
+        static Activity read(FriendlyByteBuf buf) {
+            return new Activity(buf.readLong(), buf.readUtf(16), buf.readUtf(64), buf.readUtf(32));
+        }
+
+        void write(FriendlyByteBuf buf) {
+            buf.writeLong(time);
+            buf.writeUtf(action, 16);
+            buf.writeUtf(detail.length() > 64 ? detail.substring(0, 64) : detail, 64);
+            buf.writeUtf(amount, 32);
+        }
+    }
+
     /** The receiving player's own cash and positions. Amounts are decimal strings so no precision is lost. */
     public record Portfolio(String cash, String realizedProfit, boolean exchangeEnabled, String dollarsPerEmerald,
-                            int emeraldsInInventory, boolean fractional, List<Holding> holdings) implements CustomPacketPayload {
+                            int emeraldsInInventory, boolean fractional, List<Holding> holdings,
+                            List<Activity> history) implements CustomPacketPayload {
         public static final Type<Portfolio> TYPE = id("portfolio");
         public static final StreamCodec<FriendlyByteBuf, Portfolio> CODEC = CustomPacketPayload.codec(Portfolio::write, Portfolio::read);
 
@@ -104,7 +118,10 @@ public final class Payloads {
             int n = buf.readVarInt();
             List<Holding> holdings = new ArrayList<>(Math.min(n, 256));
             for (int i = 0; i < n && i < 256; i++) holdings.add(Holding.read(buf));
-            return new Portfolio(cash, realized, exchange, rate, emeralds, fractional, holdings);
+            int h = buf.readVarInt();
+            List<Activity> history = new ArrayList<>(Math.min(h, 64));
+            for (int i = 0; i < h && i < 64; i++) history.add(Activity.read(buf));
+            return new Portfolio(cash, realized, exchange, rate, emeralds, fractional, holdings, history);
         }
 
         private void write(FriendlyByteBuf buf) {
@@ -116,6 +133,8 @@ public final class Payloads {
             buf.writeBoolean(fractional);
             buf.writeVarInt(holdings.size());
             holdings.forEach(h -> h.write(buf));
+            buf.writeVarInt(history.size());
+            history.forEach(a -> a.write(buf));
         }
 
         @Override
@@ -136,6 +155,38 @@ public final class Payloads {
 
         @Override
         public Type<TradeFeedback> type() {
+            return TYPE;
+        }
+    }
+
+    /** Today's price samples per symbol for the Computer's charts. Sent when new samples arrive. */
+    public record PriceHistory(java.util.Map<String, float[]> points) implements CustomPacketPayload {
+        public static final Type<PriceHistory> TYPE = id("price_history");
+        public static final StreamCodec<FriendlyByteBuf, PriceHistory> CODEC = CustomPacketPayload.codec(
+                (p, buf) -> {
+                    buf.writeVarInt(p.points.size());
+                    p.points.forEach((symbol, values) -> {
+                        buf.writeUtf(symbol, 16);
+                        buf.writeVarInt(values.length);
+                        for (float v : values) buf.writeFloat(v);
+                    });
+                },
+                buf -> {
+                    int n = Math.min(buf.readVarInt(), 256);
+                    java.util.Map<String, float[]> map = new java.util.HashMap<>();
+                    for (int i = 0; i < n; i++) {
+                        String symbol = buf.readUtf(16);
+                        int len = buf.readVarInt();
+                        if (len > 512) throw new IllegalArgumentException("Too many price samples");
+                        float[] values = new float[len];
+                        for (int j = 0; j < len; j++) values[j] = buf.readFloat();
+                        map.put(symbol, values);
+                    }
+                    return new PriceHistory(map);
+                });
+
+        @Override
+        public Type<PriceHistory> type() {
             return TYPE;
         }
     }
@@ -190,6 +241,18 @@ public final class Payloads {
 
         @Override
         public Type<ExchangeRequest> type() {
+            return TYPE;
+        }
+    }
+
+    /** Look up a symbol that isn't on the board yet, from the Computer's search box. */
+    public record LookupRequest(String symbol) implements CustomPacketPayload {
+        public static final Type<LookupRequest> TYPE = id("lookup_request");
+        public static final StreamCodec<FriendlyByteBuf, LookupRequest> CODEC = CustomPacketPayload.codec(
+                (p, buf) -> buf.writeUtf(p.symbol, 16), buf -> new LookupRequest(buf.readUtf(16)));
+
+        @Override
+        public Type<LookupRequest> type() {
             return TYPE;
         }
     }

@@ -143,6 +143,12 @@ public final class TradeService {
         UUID id = player.getUUID();
         AccountStore store = AccountStore.get();
         store.markChanged(id);
+        boolean emeralds = "EMERALD".equals(symbol);
+        String detail = emeralds ? shares.toPlainString() + " emeralds"
+                : Money.shares(shares) + " " + symbol + " @ " + Money.usd(price);
+        BigDecimal signed = action.equals("BUY") || action.equals("WITHDRAW") ? total.negate() : total;
+        String label = action.charAt(0) + action.substring(1).toLowerCase(java.util.Locale.ROOT);
+        account.addHistory(new Account.HistoryEntry(System.currentTimeMillis(), label, detail, signed.toPlainString()));
         store.logTrade(String.join(",", Instant.now().toString(), player.getPlainTextName(), id.toString(), action, symbol,
                 shares.toPlainString(), price.toPlainString(), total.toPlainString(), account.cash.toPlainString()));
     }

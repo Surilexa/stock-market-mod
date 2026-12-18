@@ -16,6 +16,7 @@ public final class ClientMarketData {
     private static String feedback = "";
     private static boolean feedbackSuccess;
     private static long feedbackAt;
+    private static Map<String, float[]> history = Map.of();
 
     private ClientMarketData() {}
 
@@ -24,6 +25,20 @@ public final class ClientMarketData {
         Map<String, Payloads.QuoteEntry> map = new HashMap<>();
         s.quotes().forEach(q -> map.put(q.symbol(), q));
         bySymbol = map;
+    }
+
+    public static void onHistory(Payloads.PriceHistory h) {
+        history = h.points();
+    }
+
+    /** Today's sampled prices for {@code symbol}, oldest first, or an empty array. */
+    public static float[] history(String symbol) {
+        float[] points = history.get(symbol);
+        return points == null ? new float[0] : points;
+    }
+
+    public static List<Payloads.Activity> activity() {
+        return portfolio == null ? List.of() : portfolio.history();
     }
 
     public static void onPortfolio(Payloads.Portfolio p) {
@@ -46,6 +61,7 @@ public final class ClientMarketData {
         snapshot = null;
         portfolio = null;
         bySymbol = Map.of();
+        history = Map.of();
         feedback = "";
     }
 

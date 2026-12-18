@@ -26,6 +26,8 @@ public class StockMarketFabric implements ModInitializer {
         PayloadTypeRegistry.clientboundPlay().register(Payloads.Portfolio.TYPE, Payloads.Portfolio.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Payloads.TradeFeedback.TYPE, Payloads.TradeFeedback.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Payloads.OpenScreen.TYPE, Payloads.OpenScreen.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(Payloads.PriceHistory.TYPE, Payloads.PriceHistory.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(Payloads.LookupRequest.TYPE, Payloads.LookupRequest.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Payloads.TradeRequest.TYPE, Payloads.TradeRequest.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Payloads.ExchangeRequest.TYPE, Payloads.ExchangeRequest.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Payloads.SyncRequest.TYPE, Payloads.SyncRequest.CODEC);
@@ -33,6 +35,7 @@ public class StockMarketFabric implements ModInitializer {
         // Fabric runs play payload handlers on the server thread.
         ServerPlayNetworking.registerGlobalReceiver(Payloads.TradeRequest.TYPE, (p, ctx) -> MarketSync.handleTrade(ctx.player(), p));
         ServerPlayNetworking.registerGlobalReceiver(Payloads.ExchangeRequest.TYPE, (p, ctx) -> MarketSync.handleExchange(ctx.player(), p));
+        ServerPlayNetworking.registerGlobalReceiver(Payloads.LookupRequest.TYPE, (p, ctx) -> MarketSync.handleLookup(ctx.player(), p));
         ServerPlayNetworking.registerGlobalReceiver(Payloads.SyncRequest.TYPE, (p, ctx) -> MarketSync.handleSyncRequest(ctx.player()));
 
         CommandRegistrationCallback.EVENT.register((dispatcher, context, selection) -> StockCommands.register(dispatcher));

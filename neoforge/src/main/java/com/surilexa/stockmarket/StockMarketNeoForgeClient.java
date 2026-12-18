@@ -24,6 +24,7 @@ public class StockMarketNeoForgeClient {
             e.register(Payloads.MarketSnapshot.TYPE, (p, ctx) -> ClientMarketData.onSnapshot(p));
             e.register(Payloads.Portfolio.TYPE, (p, ctx) -> ClientMarketData.onPortfolio(p));
             e.register(Payloads.TradeFeedback.TYPE, (p, ctx) -> ClientMarketData.onFeedback(p));
+            e.register(Payloads.PriceHistory.TYPE, (p, ctx) -> ClientMarketData.onHistory(p));
             e.register(Payloads.OpenScreen.TYPE, (p, ctx) -> StockClient.onOpenScreen(p));
         });
         NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post e) -> StockClient.tick(Minecraft.getInstance()));

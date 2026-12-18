@@ -54,6 +54,12 @@ public final class PriceService {
     private volatile long backoffUntil;
     private FinnhubStream stream;
 
+    /** One price per symbol every {@link #SAMPLE_MINUTES} minutes during today's session, for the Computer's charts. */
+    public static final int SAMPLE_MINUTES = 5;
+    private final Map<String, List<Float>> intraday = new ConcurrentHashMap<>();
+    private volatile String intradayDay = "";
+    private final AtomicLong historyVersion = new AtomicLong();
+
     private PriceService(Path cacheFile) {
         this.cacheFile = cacheFile;
         ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(2, r -> {
@@ -104,6 +110,7 @@ public final class PriceService {
             return;
         }
         scheduler.scheduleWithFixedDelay(this::refreshStatusSafely, 0, STATUS_INTERVAL_MS, TimeUnit.MILLISECONDS);
+        scheduler.scheduleAtFixedRate(this::sampleSafely, 30, SAMPLE_MINUTES * 60L, TimeUnit.SECONDS);
         if (primary().supportsBatch()) {
             scheduler.scheduleWithFixedDelay(this::pollAllSafely, 1, config.pollIntervalSeconds, TimeUnit.SECONDS);
         } else {
@@ -248,6 +255,41 @@ public final class PriceService {
         version.incrementAndGet();
     }
 
+    /** Records the current price of every tracked symbol while the market is open. */
+    private void sampleSafely() {
+        try {
+            if (!status.open()) return;
+            String today = MarketHours.today();
+            if (!today.equals(intradayDay)) {
+                intraday.clear();
+                intradayDay = today;
+            }
+            for (String symbol : watchlist) {
+                Quote q = quotes.get(symbol);
+                if (q == null) continue;
+                List<Float> points = intraday.computeIfAbsent(symbol, k -> new CopyOnWriteArrayList<>());
+                if (points.isEmpty() && q.previousClose() > 0) points.add((float) q.previousClose());
+                points.add((float) q.price());
+                while (points.size() > 120) points.remove(0);
+            }
+            historyVersion.incrementAndGet();
+        } catch (RuntimeException e) {
+            StockMarket.LOG.error("Unexpected error while recording price history", e);
+        }
+    }
+
+    /** Today's sampled prices per symbol. The first point is the previous close when known. */
+    public Map<String, List<Float>> intraday() {
+        Map<String, List<Float>> copy = new java.util.HashMap<>();
+        if (!MarketHours.today().equals(intradayDay)) return copy;
+        intraday.forEach((k, v) -> copy.put(k, List.copyOf(v)));
+        return copy;
+    }
+
+    public long historyVersion() {
+        return historyVersion.get();
+    }
+
     // ------------------------------------------------------------------------------------ queries
 
     public Optional<Quote> getQuote(String symbol) {
@@ -332,7 +374,36 @@ public final class PriceService {
 
     // -------------------------------------------------------------------------------- persistence
 
+    private Path intradayFile() {
+        return cacheFile.resolveSibling("prices-today.json");
+    }
+
+    private record SavedIntraday(String day, Map<String, List<Float>> points) {}
+
+    private void loadIntraday() {
+        Path file = intradayFile();
+        if (!Files.exists(file)) return;
+        try (Reader reader = Files.newBufferedReader(file)) {
+            SavedIntraday saved = GSON.fromJson(reader, SavedIntraday.class);
+            if (saved != null && MarketHours.today().equals(saved.day()) && saved.points() != null) {
+                intradayDay = saved.day();
+                saved.points().forEach((k, v) -> intraday.put(k, new CopyOnWriteArrayList<>(v)));
+            }
+        } catch (IOException | RuntimeException e) {
+            StockMarket.LOG.warn("Could not read today's price history", e);
+        }
+    }
+
+    private void saveIntraday() {
+        try (Writer writer = Files.newBufferedWriter(intradayFile())) {
+            GSON.toJson(new SavedIntraday(intradayDay, intraday()), writer);
+        } catch (IOException e) {
+            StockMarket.LOG.warn("Could not save today's price history", e);
+        }
+    }
+
     private void loadCache() {
+        loadIntraday();
         if (!Files.exists(cacheFile)) return;
         try (Reader reader = Files.newBufferedReader(cacheFile)) {
             Map<String, Quote> saved = GSON.fromJson(reader, new TypeToken<Map<String, Quote>>() {}.getType());
@@ -352,6 +423,7 @@ public final class PriceService {
             try (Writer writer = Files.newBufferedWriter(cacheFile)) {
                 GSON.toJson(new java.util.TreeMap<>(quotes), writer);
             }
+            saveIntraday();
         } catch (IOException e) {
             StockMarket.LOG.warn("Could not save cached prices", e);
         }
