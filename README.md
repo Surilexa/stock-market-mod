@@ -9,6 +9,14 @@ A Minecraft mod for **Fabric and NeoForge** (Minecraft 26.3) that lets players t
 - A trading screen (press **K**) for players who have the mod on their client
 - Accounts and trades are saved per world
 
+## Virtual money only
+
+This mod is a game. No real money goes in or out, ever:
+
+- It only **reads** prices. All network requests go through one place that allows only GET requests to Finnhub's quote and market-status endpoints and Alpaca's snapshot and clock endpoints. Order, position and account endpoints are refused, and a unit test checks this.
+- Use free Alpaca **paper** keys. Even with live brokerage keys, the mod has no code that can place an order.
+- Every trade only changes numbers saved in the world's `accounts.json`. There's no store, no real-money purchase, and no way to cash out. Emeralds are the only in-game item that converts to dollars.
+
 ## Installing
 
 | | Fabric | NeoForge |

@@ -12,7 +12,14 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Map;
 
-/** Shared HTTP client for market data requests. */
+/**
+ * Shared HTTP client for market data requests.
+ *
+ * <p><b>Virtual money only.</b> This mod never places real orders or moves real money. Every
+ * request goes through {@link #getJson}, which only sends GET requests and only to the read-only
+ * market data endpoints listed in {@link #isReadOnlyMarketData}. Anything else is refused before
+ * it leaves the server.
+ */
 public final class Http {
     public static final HttpClient CLIENT = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
@@ -22,7 +29,12 @@ public final class Http {
     private Http() {}
 
     public static JsonElement getJson(String url, Map<String, String> headers) throws MarketDataProvider.ProviderException {
-        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
+        URI uri = URI.create(url);
+        if (!isReadOnlyMarketData(uri)) {
+            throw new MarketDataProvider.ProviderException("Refused request to " + uri.getHost() + uri.getPath()
+                    + ": only read-only market data requests are allowed");
+        }
+        HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
                 .timeout(Duration.ofSeconds(15))
                 .header("Accept", "application/json")
                 .header("User-Agent", StockMarket.MOD_ID + "-minecraft-mod")
@@ -52,5 +64,22 @@ public final class Http {
         } catch (RuntimeException e) {
             throw new MarketDataProvider.ProviderException("Bad JSON from server", e);
         }
+    }
+
+    /**
+     * True only for the price, status and clock endpoints this mod reads. Notably excludes
+     * Alpaca's orders, positions and account endpoints, so real trades are impossible even if
+     * someone configures live brokerage keys.
+     */
+    public static boolean isReadOnlyMarketData(URI uri) {
+        if (!"https".equals(uri.getScheme()) || uri.getHost() == null) return false;
+        String host = uri.getHost().toLowerCase(java.util.Locale.ROOT);
+        String path = uri.getPath() == null ? "" : uri.getPath();
+        return switch (host) {
+            case "finnhub.io" -> path.equals("/api/v1/quote") || path.equals("/api/v1/stock/market-status");
+            case "data.alpaca.markets" -> path.equals("/v2/stocks/snapshots");
+            case "paper-api.alpaca.markets" -> path.equals("/v2/clock");
+            default -> false;
+        };
     }
 }
