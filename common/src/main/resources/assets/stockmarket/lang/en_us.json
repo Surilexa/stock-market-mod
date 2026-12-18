@@ -1,5 +1,4 @@
 {
-  "key.stockmarket.open": "Open Stock Market",
   "key.category.stockmarket.stockmarket": "Stock Market",
   "screen.stockmarket.title": "Stock Market",
   "screen.stockmarket.amount": "Amount",
@@ -16,5 +15,15 @@
   "screen.stockmarket.no_prices": "No prices yet. The server owner needs to add a market data API key.",
   "screen.stockmarket.pick": "Pick a stock on the left to trade it.",
   "screen.stockmarket.not_owned": "You don't own this stock",
-  "screen.stockmarket.trading_closed": "Trading opens when the market does"
+  "screen.stockmarket.trading_closed": "Trading opens when the market does",
+  "key.stockmarket.open_phone": "Open Phone",
+  "item.stockmarket.phone": "Phone",
+  "block.stockmarket.computer": "Computer",
+  "screen.stockmarket.phone": "Phone",
+  "screen.stockmarket.stocks": "Stocks",
+  "screen.stockmarket.all": "All",
+  "screen.stockmarket.my_stocks": "My stocks",
+  "screen.stockmarket.back": "Back",
+  "screen.stockmarket.none_owned": "You don't own any stocks yet. Switch to All to find one.",
+  "message.stockmarket.need_phone": "You need a Phone to trade on the go, or use a Computer"
 }

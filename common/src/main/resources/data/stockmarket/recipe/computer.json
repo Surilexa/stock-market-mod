@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "key": {
+    "G": "minecraft:glass_pane",
+    "I": "minecraft:iron_ingot",
+    "E": "minecraft:emerald_block",
+    "R": "minecraft:redstone"
+  },
+  "pattern": [
+    "GGG",
+    "IEI",
+    "IRI"
+  ],
+  "result": {
+    "id": "stockmarket:computer"
+  }
+}

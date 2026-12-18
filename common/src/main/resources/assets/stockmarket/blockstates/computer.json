@@ -1,0 +1,8 @@
+{
+  "variants": {
+    "facing=east": { "model": "stockmarket:block/computer", "y": 90 },
+    "facing=north": { "model": "stockmarket:block/computer" },
+    "facing=south": { "model": "stockmarket:block/computer", "y": 180 },
+    "facing=west": { "model": "stockmarket:block/computer", "y": 270 }
+  }
+}

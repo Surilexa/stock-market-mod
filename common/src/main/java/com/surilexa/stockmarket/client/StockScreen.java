@@ -46,8 +46,12 @@ public class StockScreen extends Screen {
     private Button withdrawButton;
     private Button withdrawStackButton;
 
-    public StockScreen() {
+    /** The Computer this screen was opened from, or null when opened by an op command. */
+    private final net.minecraft.core.BlockPos computerPos;
+
+    public StockScreen(net.minecraft.core.BlockPos computerPos) {
         super(Component.translatable("screen.stockmarket.title"));
+        this.computerPos = computerPos;
     }
 
     @Override
@@ -91,6 +95,13 @@ public class StockScreen extends Screen {
 
     @Override
     public void tick() {
+        // Like a chest: walking away from the Computer closes the screen.
+        if (computerPos != null && minecraft.player != null && minecraft.player.distanceToSqr(
+                computerPos.getX() + 0.5, computerPos.getY() + 0.5, computerPos.getZ() + 0.5)
+                > com.surilexa.stockmarket.content.ComputerBlock.MAX_DISTANCE * com.surilexa.stockmarket.content.ComputerBlock.MAX_DISTANCE) {
+            onClose();
+            return;
+        }
         updateButtons();
     }
 

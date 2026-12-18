@@ -14,12 +14,13 @@ public class StockMarketFabricClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         KeyMapping.Category.register(StockClient.CATEGORY.id());
-        KeyMappingHelper.registerKeyMapping(StockClient.OPEN_SCREEN);
+        KeyMappingHelper.registerKeyMapping(StockClient.OPEN_PHONE);
         ClientTickEvents.END_CLIENT_TICK.register(StockClient::tick);
 
         ClientPlayNetworking.registerGlobalReceiver(Payloads.MarketSnapshot.TYPE, (p, ctx) -> ClientMarketData.onSnapshot(p));
         ClientPlayNetworking.registerGlobalReceiver(Payloads.Portfolio.TYPE, (p, ctx) -> ClientMarketData.onPortfolio(p));
         ClientPlayNetworking.registerGlobalReceiver(Payloads.TradeFeedback.TYPE, (p, ctx) -> ClientMarketData.onFeedback(p));
+        ClientPlayNetworking.registerGlobalReceiver(Payloads.OpenScreen.TYPE, (p, ctx) -> StockClient.onOpenScreen(p));
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> ClientMarketData.clear());
     }
 }

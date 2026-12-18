@@ -140,6 +140,25 @@ public final class Payloads {
         }
     }
 
+    /** Tells the client to open a market screen. {@code pos} is the Computer's position, or null. */
+    public record OpenScreen(int kind, java.util.Optional<net.minecraft.core.BlockPos> pos) implements CustomPacketPayload {
+        public static final int PHONE = 0;
+        public static final int COMPUTER = 1;
+        public static final Type<OpenScreen> TYPE = id("open_screen");
+        public static final StreamCodec<FriendlyByteBuf, OpenScreen> CODEC = CustomPacketPayload.codec(
+                (p, buf) -> {
+                    buf.writeVarInt(p.kind);
+                    buf.writeBoolean(p.pos.isPresent());
+                    p.pos.ifPresent(buf::writeBlockPos);
+                },
+                buf -> new OpenScreen(buf.readVarInt(), buf.readBoolean() ? java.util.Optional.of(buf.readBlockPos()) : java.util.Optional.empty()));
+
+        @Override
+        public Type<OpenScreen> type() {
+            return TYPE;
+        }
+    }
+
     // ------------------------------------------------------------------------- client -> server
 
     /** Buy or sell. {@code amount} uses the same syntax as the command ("10", "$500", "all"). */

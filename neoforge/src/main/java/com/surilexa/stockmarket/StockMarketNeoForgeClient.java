@@ -18,12 +18,13 @@ public class StockMarketNeoForgeClient {
     public StockMarketNeoForgeClient(IEventBus modBus) {
         modBus.addListener((RegisterKeyMappingsEvent e) -> {
             e.registerCategory(StockClient.CATEGORY);
-            e.register(StockClient.OPEN_SCREEN);
+            e.register(StockClient.OPEN_PHONE);
         });
         modBus.addListener((RegisterClientPayloadHandlersEvent e) -> {
             e.register(Payloads.MarketSnapshot.TYPE, (p, ctx) -> ClientMarketData.onSnapshot(p));
             e.register(Payloads.Portfolio.TYPE, (p, ctx) -> ClientMarketData.onPortfolio(p));
             e.register(Payloads.TradeFeedback.TYPE, (p, ctx) -> ClientMarketData.onFeedback(p));
+            e.register(Payloads.OpenScreen.TYPE, (p, ctx) -> StockClient.onOpenScreen(p));
         });
         NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post e) -> StockClient.tick(Minecraft.getInstance()));
         NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut e) -> ClientMarketData.clear());

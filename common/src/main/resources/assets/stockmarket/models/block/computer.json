@@ -1,0 +1,9 @@
+{
+  "parent": "minecraft:block/orientable_with_bottom",
+  "textures": {
+    "bottom": "stockmarket:block/computer_bottom",
+    "front": "stockmarket:block/computer_front",
+    "side": "stockmarket:block/computer_side",
+    "top": "stockmarket:block/computer_top"
+  }
+}

@@ -130,6 +130,17 @@ public final class MarketSync {
         reply(player, request.deposit() ? TradeService.depositEmeralds(player, count) : TradeService.withdrawEmeralds(player, count));
     }
 
+    /** Opens a market screen on the player's client and sends fresh data with it. */
+    public static void openScreen(ServerPlayer player, int kind, net.minecraft.core.BlockPos pos) {
+        if (!Services.NETWORK.canSend(player, Payloads.OpenScreen.TYPE)) {
+            player.sendSystemMessage(net.minecraft.network.chat.Component.literal(
+                    "Install the Stock Market mod to use this screen. You can still trade with /stock."));
+            return;
+        }
+        sendAll(player);
+        Services.NETWORK.sendToPlayer(player, new Payloads.OpenScreen(kind, java.util.Optional.ofNullable(pos)));
+    }
+
     public static void handleSyncRequest(ServerPlayer player) {
         sendAll(player);
     }

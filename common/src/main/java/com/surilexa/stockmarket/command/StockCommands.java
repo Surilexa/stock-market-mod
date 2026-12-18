@@ -82,6 +82,11 @@ public final class StockCommands {
                         .then(Commands.literal("all").executes(ctx -> exchange(ctx, false, Integer.MAX_VALUE)))
                         .then(Commands.argument("emeralds", IntegerArgumentType.integer(1))
                                 .executes(ctx -> exchange(ctx, false, IntegerArgumentType.getInteger(ctx, "emeralds")))))
+                .then(Commands.literal("open")
+                        .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
+                        .executes(ctx -> open(ctx, com.surilexa.stockmarket.network.Payloads.OpenScreen.COMPUTER))
+                        .then(Commands.literal("computer").executes(ctx -> open(ctx, com.surilexa.stockmarket.network.Payloads.OpenScreen.COMPUTER)))
+                        .then(Commands.literal("phone").executes(ctx -> open(ctx, com.surilexa.stockmarket.network.Payloads.OpenScreen.PHONE))))
                 .then(admin());
         dispatcher.register(root);
         dispatcher.register(Commands.literal("stocks").executes(StockCommands::list));
@@ -212,6 +217,11 @@ public final class StockCommands {
             TradeResult result = buy ? TradeService.buy(p, symbol, amount) : TradeService.sell(p, symbol, amount);
             report(source, result);
         });
+        return 1;
+    }
+
+    private static int open(CommandContext<CommandSourceStack> ctx, int kind) throws CommandSyntaxException {
+        com.surilexa.stockmarket.network.MarketSync.openScreen(ctx.getSource().getPlayerOrException(), kind, null);
         return 1;
     }
 
