@@ -30,7 +30,10 @@ public final class TradeService {
         BigDecimal price = BigDecimal.valueOf(PriceService.get().getQuote(symbol).orElseThrow().price());
         Account account = account(player);
         Ledger.Fill fill = Ledger.fillBuy(account, symbol, amount, price, StockConfig.get());
-        if (fill.success()) changed(player, "BUY", symbol, fill.shares(), price, fill.total(), account);
+        if (fill.success()) {
+            changed(player, "BUY", symbol, fill.shares(), price, fill.total(), account);
+            PriceService.get().track(java.util.List.of(symbol)); // keep its price updating while it's owned
+        }
         return fill.result();
     }
 
@@ -70,12 +73,14 @@ public final class TradeService {
         StockConfig.EmeraldExchange ex = StockConfig.get().emeraldExchange;
         if (!ex.enabled || !ex.allowWithdraw) return TradeResult.fail("Emerald withdrawals are turned off on this server");
         Account account = account(player);
-        int affordable = account.cash.divide(ex.dollarsPerEmerald, 0, RoundingMode.DOWN).min(BigDecimal.valueOf(64 * 36)).intValue();
+        // Cash held for limit orders stays in the account.
+        int affordable = account.availableCash().divide(ex.dollarsPerEmerald, 0, RoundingMode.DOWN).min(BigDecimal.valueOf(64 * 36)).intValue();
         if (count == Integer.MAX_VALUE) count = affordable;
         if (count <= 0) return TradeResult.fail("You need at least " + Money.usd(ex.dollarsPerEmerald) + " to withdraw an emerald");
         if (count > affordable) {
             return TradeResult.fail(count + " emeralds cost " + Money.usd(ex.dollarsPerEmerald.multiply(BigDecimal.valueOf(count)))
-                    + ", you have " + Money.usd(account.cash));
+                    + ", you have " + Money.usd(account.availableCash())
+                    + (account.heldCash().signum() > 0 ? " free (the rest is held for limit orders)" : ""));
         }
         BigDecimal cost = ex.dollarsPerEmerald.multiply(BigDecimal.valueOf(count));
         account.cash = Money.cash(account.cash.subtract(cost), RoundingMode.HALF_UP);
@@ -140,16 +145,28 @@ public final class TradeService {
 
     private static void changed(ServerPlayer player, String action, String symbol, BigDecimal shares, BigDecimal price,
                                 BigDecimal total, Account account) {
-        UUID id = player.getUUID();
+        record(player.getUUID(), player.getPlainTextName(), action, symbol, shares, price, total, account);
+    }
+
+    /**
+     * Adds a trade to the player's activity list and the trade log, and marks their portfolio for
+     * sending. Works for offline players too (limit orders fill while they're away).
+     *
+     * @param action BUY, SELL, LIMIT_BUY, LIMIT_SELL, STOP_SELL, DEPOSIT or WITHDRAW
+     */
+    public static void record(UUID id, String name, String action, String symbol, BigDecimal shares, BigDecimal price,
+                              BigDecimal total, Account account) {
         AccountStore store = AccountStore.get();
         store.markChanged(id);
         boolean emeralds = "EMERALD".equals(symbol);
         String detail = emeralds ? shares.toPlainString() + " emeralds"
                 : Money.shares(shares) + " " + symbol + " @ " + Money.usd(price);
-        BigDecimal signed = action.equals("BUY") || action.equals("WITHDRAW") ? total.negate() : total;
-        String label = action.charAt(0) + action.substring(1).toLowerCase(java.util.Locale.ROOT);
+        boolean spent = action.endsWith("BUY") || action.equals("WITHDRAW");
+        BigDecimal signed = spent ? total.negate() : total;
+        String words = action.replace('_', ' ');
+        String label = words.charAt(0) + words.substring(1).toLowerCase(java.util.Locale.ROOT);
         account.addHistory(new Account.HistoryEntry(System.currentTimeMillis(), label, detail, signed.toPlainString()));
-        store.logTrade(String.join(",", Instant.now().toString(), player.getPlainTextName(), id.toString(), action, symbol,
+        store.logTrade(String.join(",", Instant.now().toString(), name, id.toString(), action, symbol,
                 shares.toPlainString(), price.toPlainString(), total.toPlainString(), account.cash.toPlainString()));
     }
 }

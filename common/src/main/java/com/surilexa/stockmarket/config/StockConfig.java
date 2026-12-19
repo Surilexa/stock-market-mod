@@ -21,7 +21,17 @@ import java.util.Locale;
  * Only the server reads this file; API keys are never sent to clients.
  */
 public final class StockConfig {
-    public static final int MAX_TICKERS = 50;
+    /** Most symbols ops can list in {@link #tickers}. */
+    public static final int MAX_TICKERS = 100;
+    /** Most symbols the server tracks at once: tickers, the built-in catalog, and stocks players own or look up. */
+    public static final int MAX_TRACKED = 400;
+
+    /**
+     * Which defaults this file has been updated for. Files from before a default changed get the
+     * new value once, if they still had the old default. Don't edit it.
+     */
+    public int configVersion = 0;
+    private static final int CURRENT_VERSION = 2;
 
     /** "finnhub" or "alpaca". The other provider, if it has keys, is used as a fallback. */
     public String primaryProvider = "finnhub";
@@ -37,10 +47,15 @@ public final class StockConfig {
     /** "iex" works with free accounts; "sip" needs a paid data plan. */
     public String alpacaFeed = "iex";
 
-    /** Symbols the server tracks and shows in the trading screen (max 50). */
+    /** Stocks shown first on the board, in this order (max 100). */
     public List<String> tickers = new ArrayList<>(List.of(
             "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "NFLX", "AMD", "DIS",
             "SPY", "QQQ"));
+    /**
+     * Also track the built-in catalog of about 260 popular stocks and funds, grouped by sector, so
+     * players have plenty to browse. Turn off to track only {@link #tickers}.
+     */
+    public boolean browseCatalog = true;
     /** Let players quote and trade symbols that aren't in the list. They are added to the watch list while room remains. */
     public boolean allowUnlistedSymbols = true;
 
@@ -60,12 +75,28 @@ public final class StockConfig {
     /** Refuse trades when the cached price is older than this many seconds while the market is open. */
     public int maxQuoteAgeSeconds = 300;
 
+    /** Let players place limit orders: buy at or below a price, or sell at or above one. */
+    public boolean allowLimitOrders = true;
+    /** Most open limit orders one player can have. */
+    public int maxOpenOrders = 20;
+    /** Longest a limit order can stay open, in hours. */
+    public int maxOrderHours = 72;
+    /**
+     * Let players place stop-loss and trailing stop orders, which sell shares they own if the price
+     * falls. They count toward {@link #maxOpenOrders}.
+     */
+    public boolean allowStopOrders = true;
+    /** Longest a stop can stay open, in days. 0 lets stops stay until the player cancels them. */
+    public int maxStopDays = 0;
+    /** Widest trailing stop, in percent under the highest price. The tightest is 1%. */
+    public int maxTrailPercent = 50;
+
     public EmeraldExchange emeraldExchange = new EmeraldExchange();
 
     public static final class EmeraldExchange {
         public boolean enabled = true;
         /** Virtual dollars one emerald is worth. */
-        public BigDecimal dollarsPerEmerald = new BigDecimal("100");
+        public BigDecimal dollarsPerEmerald = new BigDecimal("50");
         /** Allow turning emeralds into dollars. */
         public boolean allowDeposit = true;
         /** Allow turning dollars into emeralds. */
@@ -98,6 +129,7 @@ public final class StockConfig {
             }
         }
         config.sanitize();
+        config.migrate();
         // Write back so new options appear in existing files.
         try {
             config.save(configDir);
@@ -138,13 +170,28 @@ public final class StockConfig {
         pollIntervalSeconds = Math.max(15, pollIntervalSeconds);
         clientSyncIntervalSeconds = Math.max(1, clientSyncIntervalSeconds);
         maxQuoteAgeSeconds = Math.max(30, maxQuoteAgeSeconds);
+        maxOpenOrders = Math.max(1, Math.min(100, maxOpenOrders));
+        maxOrderHours = Math.max(1, Math.min(24 * 30, maxOrderHours));
+        maxStopDays = Math.max(0, Math.min(365, maxStopDays));
+        maxTrailPercent = Math.max(1, Math.min(90, maxTrailPercent));
         if (startingBalance == null || startingBalance.signum() < 0) startingBalance = new BigDecimal("10000");
         if (commissionPerTrade == null || commissionPerTrade.signum() < 0) commissionPerTrade = BigDecimal.ZERO;
         if (emeraldExchange == null) emeraldExchange = new EmeraldExchange();
         if (emeraldExchange.dollarsPerEmerald == null || emeraldExchange.dollarsPerEmerald.signum() <= 0) {
-            emeraldExchange.dollarsPerEmerald = new BigDecimal("100");
+            emeraldExchange.dollarsPerEmerald = new BigDecimal("50");
         }
         return this;
+    }
+
+    /** Moves files written by older versions to new defaults they hadn't changed. */
+    private void migrate() {
+        if (configVersion < 2 && emeraldExchange.dollarsPerEmerald.compareTo(new BigDecimal("100")) == 0) {
+            // Version 1 defaulted to $100 an emerald; the default is now $50.
+            emeraldExchange.dollarsPerEmerald = new BigDecimal("50");
+            StockMarket.LOG.info("Emerald exchange: 1 emerald is now worth $50, the new default (it was $100). "
+                    + "Set emeraldExchange.dollarsPerEmerald in stockmarket-server.json to choose another rate.");
+        }
+        configVersion = CURRENT_VERSION;
     }
 
     public boolean hasFinnhub() {

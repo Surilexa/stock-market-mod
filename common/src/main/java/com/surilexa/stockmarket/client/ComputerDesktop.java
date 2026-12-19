@@ -1,0 +1,311 @@
+package com.surilexa.stockmarket.client;
+
+import com.surilexa.stockmarket.content.ComputerBlock;
+import com.surilexa.stockmarket.network.Payloads;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
+
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * The Computer's desktop look, shared by its screens: a blocky hillside wallpaper, a taskbar with
+ * an Apps menu, a button per app, a Settings gear and a clock, and app windows with a title bar.
+ * Switching apps switches screens; each one draws the same desktop behind its window. Colors come
+ * from the {@link Theme} picked in Settings.
+ */
+public final class ComputerDesktop {
+    public enum App { DESKTOP, STOCKS, LEADERBOARD, SETTINGS }
+
+    public static final int TASKBAR_H = 16;
+    public static final int TITLE_H = 14;
+    private static final int APPS_W = 46;
+    private static final int APP_BUTTON_W = 84;
+    private static final int GEAR_W = 14;
+    private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("h:mm a", Locale.US);
+
+    /** What a taskbar spot does. */
+    public static final int NOTHING = -1;
+    public static final int APPS_BUTTON = 0;
+    public static final int STOCKS_BUTTON = 1;
+    public static final int LEADERBOARD_BUTTON = 2;
+    public static final int SETTINGS_BUTTON = 3;
+    /** What a window's title bar button does. */
+    public static final int MINIMIZE = 1;
+    public static final int CLOSE = 2;
+
+    private ComputerDesktop() {}
+
+    /** Room the taskbar takes at the bottom, or 0 when the window is too short to fit both. */
+    public static int taskbarRoom(int screenH, int windowH) {
+        return screenH >= windowH + TASKBAR_H ? TASKBAR_H : 0;
+    }
+
+    // ---------------------------------------------------------------------------------- wallpaper
+
+    /** Sky, a few clouds (or stars, in Dark) and two rows of blocky hills. */
+    public static void drawWallpaper(GuiGraphicsExtractor g, int w, int h) {
+        Theme.useComputer();
+        g.fillGradient(0, 0, w, h, Theme.SKY_TOP, Theme.SKY_BOTTOM);
+        if (Theme.STARS) stars(g, w, h * 55 / 100);
+        cloud(g, w * 10 / 100, h * 12 / 100, 3);
+        cloud(g, w * 55 / 100, h * 7 / 100, 4);
+        cloud(g, w * 78 / 100, h * 22 / 100, 2);
+        cloud(g, w * 33 / 100, h * 27 / 100, 2);
+        hills(g, w, h, h * 52 / 100, h * 9 / 100, 0.011, 1.3, Theme.HILL_FAR, Theme.HILL_FAR_TOP);
+        hills(g, w, h, h * 66 / 100, h * 8 / 100, 0.017, 4.1, Theme.HILL_NEAR, Theme.HILL_NEAR_TOP);
+    }
+
+    /** Scattered one- and two-pixel stars, the same every frame. */
+    private static void stars(GuiGraphicsExtractor g, int w, int h) {
+        long seed = 0x5DEECE66DL;
+        for (int i = 0; i < w * h / 900; i++) {
+            seed = (seed * 0x5DEECE66DL + 0xBL) & ((1L << 48) - 1);
+            int x = (int) ((seed >>> 17) % Math.max(1, w));
+            seed = (seed * 0x5DEECE66DL + 0xBL) & ((1L << 48) - 1);
+            int y = (int) ((seed >>> 17) % Math.max(1, h));
+            int size = (seed >>> 40) % 7 == 0 ? 2 : 1;
+            g.fill(x, y, x + size, y + size, (seed >>> 30) % 3 == 0 ? 0xFFFFFFFF : 0x99D6E4FF);
+        }
+    }
+
+    private static void cloud(GuiGraphicsExtractor g, int x, int y, int s) {
+        int c = Theme.CLOUD;
+        g.fill(x, y, x + 16 * s, y + 3 * s, c);
+        g.fill(x + 3 * s, y - 3 * s, x + 11 * s, y, c);
+        g.fill(x + 6 * s, y - 5 * s, x + 9 * s, y - 3 * s, c);
+    }
+
+    /** One row of hills in 4-pixel blocks, with a lighter grass edge on top. */
+    private static void hills(GuiGraphicsExtractor g, int w, int h, int base, int amp, double freq, double phase, int body, int grass) {
+        for (int x = 0; x < w; x += 4) {
+            double wave = Math.sin(x * freq + phase) * 0.65 + Math.sin(x * freq * 2.3 + phase * 1.7) * 0.35;
+            int top = base - (int) Math.round(wave * amp);
+            top -= Math.floorMod(top, 4);
+            g.fill(x, top, x + 4, h, body);
+            g.fill(x, top, x + 4, top + 3, grass);
+        }
+    }
+
+    // ------------------------------------------------------------------------------------ taskbar
+
+    /** The taskbar along the bottom of the screen. {@code active} is the app on screen now. */
+    public static void drawTaskbar(GuiGraphicsExtractor g, Font font, int w, int h, App active, boolean appsOpen, int mouseX, int mouseY) {
+        int y = h - TASKBAR_H;
+        g.fillGradient(0, y, w, h, Theme.BAR_TOP, Theme.BAR_BOTTOM);
+        g.fill(0, y, w, y + 1, Theme.BAR_EDGE);
+
+        // Apps: a green button with a little emerald.
+        int spot = at(w, h, mouseX, mouseY);
+        g.fillGradient(0, y + 1, APPS_W, h, spot == APPS_BUTTON || appsOpen ? Theme.START_HOT : Theme.START_TOP, Theme.START_BOTTOM);
+        g.fill(APPS_W - 1, y + 1, APPS_W, h, Theme.START_EDGE);
+        emerald(g, 6, y + 3);
+        g.text(font, "Apps", 17, y + 4, Theme.START_TEXT, Theme.SHADOW);
+
+        int bx = APPS_W + 6;
+        bx = appButton(g, font, bx, y, h, "Stock Market", App.STOCKS, active, mouseX, mouseY);
+        appButton(g, font, bx, y, h, "Leaderboard", App.LEADERBOARD, active, mouseX, mouseY);
+
+        // Tray: the Settings gear, market status and the clock.
+        int tx = trayX(font, w);
+        g.fillGradient(tx, y + 1, w, h, Theme.TRAY_TOP, Theme.TRAY_BOTTOM);
+        g.fill(tx, y + 1, tx + 1, h, Theme.TRAY_EDGE);
+        boolean overGear = spot == SETTINGS_BUTTON;
+        if (overGear || active == App.SETTINGS) g.fill(tx + 2, y + 2, tx + GEAR_W, h - 1, overGear ? Theme.APP_HOT : Theme.APP_ON);
+        gear(g, tx + 3, y + 3, 1, Theme.BAR_TEXT);
+        Payloads.MarketSnapshot snap = ClientMarketData.snapshot();
+        boolean open = snap != null && snap.marketOpen();
+        int dx = tx + GEAR_W + 4;
+        g.fill(dx, y + 6, dx + 4, y + 10, snap == null ? 0xFFA0A8B0 : open ? 0xFF55DD77 : 0xFFFF5566);
+        g.text(font, LocalTime.now().format(CLOCK), dx + 8, y + 4, Theme.BAR_TEXT, Theme.SHADOW);
+        if (overGear) {
+            g.setTooltipForNextFrame(font, Component.literal("Settings: theme and window size"), mouseX, mouseY);
+        } else if (mouseX >= tx + GEAR_W && mouseY >= y) {
+            String tip = snap == null ? "Waiting for prices" : open ? "The stock market is open" : "The stock market is closed";
+            g.setTooltipForNextFrame(font, Component.literal(tip), mouseX, mouseY);
+        }
+    }
+
+    /** Where the tray starts: the gear, the market dot and the clock fit to its right. */
+    private static int trayX(Font font, int w) {
+        return w - (font.width(LocalTime.now().format(CLOCK)) + GEAR_W + 16);
+    }
+
+    private static int appButton(GuiGraphicsExtractor g, Font font, int x, int y, int h, String label, App app, App active,
+                                 int mouseX, int mouseY) {
+        boolean on = app == active;
+        boolean over = mouseX >= x && mouseX < x + APP_BUTTON_W && mouseY >= y + 2 && mouseY < h - 1;
+        g.fill(x, y + 2, x + APP_BUTTON_W, h - 1, on ? Theme.APP_ON : over ? Theme.APP_HOT : Theme.APP_IDLE);
+        if (on && Theme.style() != Theme.Style.XP) g.fill(x, h - 2, x + APP_BUTTON_W, h - 1, Theme.APP_ON_EDGE);
+        else g.fill(x, y + 2, x + APP_BUTTON_W, y + 3, on ? Theme.APP_ON_EDGE : Theme.APP_IDLE_EDGE);
+        if (app == App.STOCKS) chartIcon(g, x + 4, y + 4, 10, 8);
+        else podiumIcon(g, x + 4, y + 4, 10, 8);
+        g.text(font, label, x + 17, y + 4, Theme.BAR_TEXT, Theme.SHADOW);
+        return x + APP_BUTTON_W + 3;
+    }
+
+    /**
+     * What's under the mouse on the taskbar: {@link #APPS_BUTTON}, an app button,
+     * {@link #SETTINGS_BUTTON} or {@link #NOTHING}.
+     */
+    public static int at(int w, int h, double mx, double my) {
+        int y = h - TASKBAR_H;
+        if (my < y || my >= h) return NOTHING;
+        if (mx >= 0 && mx < APPS_W) return APPS_BUTTON;
+        int bx = APPS_W + 6;
+        if (mx >= bx && mx < bx + APP_BUTTON_W) return STOCKS_BUTTON;
+        bx += APP_BUTTON_W + 3;
+        if (mx >= bx && mx < bx + APP_BUTTON_W) return LEADERBOARD_BUTTON;
+        int tx = trayX(Minecraft.getInstance().font, w);
+        if (mx >= tx + 1 && mx < tx + GEAR_W + 1) return SETTINGS_BUTTON;
+        return NOTHING;
+    }
+
+    /** The Apps menu: every app, then Shut down. Opens above the Apps button. */
+    public static DropdownMenu appsMenu(Font font, int w, int h, Minecraft mc, BlockPos pos, Screen from) {
+        List<DropdownMenu.Option> options = List.of(
+                new DropdownMenu.Option("Stock Market", "", "Trade stocks with virtual money"),
+                new DropdownMenu.Option("Leaderboard", "", "The richest players, and the biggest winners and losers"),
+                new DropdownMenu.Option("News", "", "Top movers and headlines"),
+                new DropdownMenu.Option("Bank", "", "Your cash, the emerald exchange and recent activity"),
+                new DropdownMenu.Option("Settings", "", "Theme and window size"),
+                new DropdownMenu.Option("Desktop", "", "Show the desktop"),
+                new DropdownMenu.Option("Shut down", "", "Close the Computer"));
+        return new DropdownMenu(0, h - TASKBAR_H, APPS_W, TASKBAR_H, options, -1, i -> {
+            switch (i) {
+                case 0 -> mc.gui.setScreen(StockScreen.at(pos, null));
+                case 1 -> mc.gui.setScreen(new LeaderboardScreen(pos));
+                case 2 -> mc.gui.setScreen(StockScreen.at(pos, "news"));
+                case 3 -> mc.gui.setScreen(StockScreen.at(pos, "bank"));
+                case 4 -> mc.gui.setScreen(new SettingsScreen(pos));
+                case 5 -> mc.gui.setScreen(new DesktopScreen(pos));
+                default -> from.onClose();
+            }
+        }, font, w, h);
+    }
+
+    /** Switches to the app whose taskbar button was clicked. Returns false for any other spot. */
+    public static boolean openFromTaskbar(int spot, Minecraft mc, BlockPos pos, App active) {
+        if (spot == STOCKS_BUTTON && active != App.STOCKS) {
+            mc.gui.setScreen(StockScreen.at(pos, null));
+            return true;
+        }
+        if (spot == LEADERBOARD_BUTTON && active != App.LEADERBOARD) {
+            mc.gui.setScreen(new LeaderboardScreen(pos));
+            return true;
+        }
+        if (spot == SETTINGS_BUTTON && active != App.SETTINGS) {
+            mc.gui.setScreen(new SettingsScreen(pos));
+            return true;
+        }
+        // Clicking the app that's already open shows the desktop, like minimizing it.
+        if ((spot == STOCKS_BUTTON || spot == LEADERBOARD_BUTTON || spot == SETTINGS_BUTTON) && active != App.DESKTOP) {
+            mc.gui.setScreen(new DesktopScreen(pos));
+            return true;
+        }
+        return false;
+    }
+
+    // ------------------------------------------------------------------------------------ windows
+
+    /** An app window's frame and title bar, with minimize and close buttons on the right. */
+    public static void drawWindowFrame(GuiGraphicsExtractor g, Font font, int x, int y, int w, int h, String title, int mouseX, int mouseY) {
+        g.outline(x - 1, y - 1, w + 2, h + 2, Theme.FRAME);
+        g.fillGradient(x, y, x + w, y + TITLE_H, Theme.TITLE_TOP, Theme.TITLE_BOTTOM);
+        g.fill(x, y, x + w, y + 1, Theme.TITLE_SHINE);
+        if (Theme.style() != Theme.Style.XP) g.fill(x, y + TITLE_H - 1, x + w, y + TITLE_H, Theme.BORDER);
+        g.text(font, font.plainSubstrByWidth(title, w - 40), x + 6, y + 3, Theme.TITLE_TEXT, Theme.SHADOW);
+        int button = windowButtonAt(x, y, w, mouseX, mouseY);
+        titleButton(g, font, x + w - 29, y + 2, "_", button == MINIMIZE, false);
+        titleButton(g, font, x + w - 15, y + 2, "\u2715", button == CLOSE, true);
+    }
+
+    private static void titleButton(GuiGraphicsExtractor g, Font font, int x, int y, String label, boolean hover, boolean close) {
+        int fill = close ? (hover ? Theme.CLOSE_BUTTON_HOT : Theme.CLOSE) : (hover ? Theme.BUTTON_HOT : Theme.BUTTON);
+        g.fill(x, y, x + 13, y + 10, Theme.BUTTON_EDGE);
+        g.fill(x + 1, y + 1, x + 12, y + 9, fill);
+        int glyph = close && hover ? 0xFFFFFFFF : Theme.BUTTON_GLYPH;
+        g.text(font, label, x + 7 - font.width(label) / 2, y + (label.equals("_") ? 0 : 1), glyph, false);
+    }
+
+    /** {@link #MINIMIZE}, {@link #CLOSE} or 0 for a window whose frame starts at x, y. */
+    public static int windowButtonAt(int x, int y, int w, double mx, double my) {
+        if (my < y + 2 || my >= y + 12) return 0;
+        if (mx >= x + w - 29 && mx < x + w - 16) return MINIMIZE;
+        if (mx >= x + w - 15 && mx < x + w - 2) return CLOSE;
+        return 0;
+    }
+
+    // -------------------------------------------------------------------------------------- icons
+
+    /** A green gem, five rows tall. */
+    static void emerald(GuiGraphicsExtractor g, int x, int y) {
+        g.fill(x + 3, y, x + 7, y + 1, 0xFF9CFFB0);
+        g.fill(x + 1, y + 1, x + 9, y + 3, 0xFF3DDB6A);
+        g.fill(x, y + 3, x + 10, y + 6, 0xFF17B34A);
+        g.fill(x + 2, y + 6, x + 8, y + 8, 0xFF0E8A37);
+        g.fill(x + 4, y + 8, x + 6, y + 9, 0xFF0B6E2C);
+        g.fill(x + 2, y + 2, x + 4, y + 4, 0xFFC8FFD6);
+    }
+
+    /** A little screen with a rising price line. */
+    static void chartIcon(GuiGraphicsExtractor g, int x, int y, int w, int h) {
+        g.fill(x, y, x + w, y + h, 0xFFE8EEF6);
+        g.fill(x + 1, y + 1, x + w - 1, y + h - 1, 0xFF14202C);
+        int[] ys = {h - 3, h - 4, h - 3, h - 5, h - 6, h - 5, h - 7};
+        for (int i = 0; i < w - 2; i++) {
+            int py = y + Math.max(1, ys[i * ys.length / (w - 2)]);
+            g.fill(x + 1 + i, py, x + 2 + i, py + 1, 0xFF55DD77);
+        }
+    }
+
+    /** A gear for Settings: eight teeth around a hole, 11 cells across, each {@code s} pixels. */
+    static void gear(GuiGraphicsExtractor g, int x, int y, int s, int color) {
+        String[] rows = {
+                "....###....",
+                ".##.###.##.",
+                ".#########.",
+                "..#######..",
+                "#####.#####",
+                "####...####",
+                "#####.#####",
+                "..#######..",
+                ".#########.",
+                ".##.###.##.",
+                "....###....",
+        };
+        for (int r = 0; r < rows.length; r++) {
+            String row = rows[r];
+            int c = 0;
+            while (c < row.length()) {
+                if (row.charAt(c) != '#') {
+                    c++;
+                    continue;
+                }
+                int start = c;
+                while (c < row.length() && row.charAt(c) == '#') c++;
+                g.fill(x + start * s, y + r * s, x + c * s, y + (r + 1) * s, color);
+            }
+        }
+    }
+
+    /** Gold, silver and bronze steps. */
+    static void podiumIcon(GuiGraphicsExtractor g, int x, int y, int w, int h) {
+        int third = w / 3;
+        g.fill(x, y + h * 2 / 5, x + third, y + h, 0xFFC9D1DA);
+        g.fill(x + third, y, x + w - third, y + h, 0xFFFFCC44);
+        g.fill(x + w - third, y + h * 3 / 5, x + w, y + h, 0xFFD98B4E);
+    }
+
+    /** True once the player walks too far from the Computer (like walking away from a chest). */
+    public static boolean tooFar(Minecraft mc, BlockPos pos) {
+        return pos != null && mc.player != null && mc.player.distanceToSqr(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5)
+                > ComputerBlock.MAX_DISTANCE * ComputerBlock.MAX_DISTANCE;
+    }
+}

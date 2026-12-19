@@ -1,5 +1,6 @@
 package com.surilexa.stockmarket.client;
 
+import com.surilexa.stockmarket.market.Catalog;
 import com.surilexa.stockmarket.network.Payloads;
 import com.surilexa.stockmarket.platform.Services;
 
@@ -11,23 +12,87 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-/** The market list's filter and sort, shared by the Phone and the Computer. */
+/**
+ * What the market list shows, shared by the Phone and the Computer: a scope (every stock, one
+ * sector, or a saved list), a quick filter on top of it (gaining, falling, owned) and a sort.
+ */
 public final class MarketView {
-    public enum Filter { ALL, UP, DOWN, MINE, LIST }
+    /** Which stocks the list starts from. */
+    public enum Scope { ALL, SECTOR, LIST }
+
+    /** A quick filter on top of the scope. */
+    public enum Filter { ALL, UP, DOWN, MINE }
 
     public enum Sort { NONE, SYMBOL, PRICE, CHANGE }
 
+    public Scope scope = Scope.ALL;
+    /** The sector or saved list shown, when {@link #scope} isn't ALL. */
+    public String scopeName;
     public Filter filter = Filter.ALL;
-    /** The saved list shown when {@link #filter} is LIST. */
-    public String listName;
     public Sort sort = Sort.NONE;
     public boolean descending = true;
     private final Set<String> lookedUp = new HashSet<>();
 
+    public void showAll() {
+        scope = Scope.ALL;
+        scopeName = null;
+    }
+
+    public void showSector(String name) {
+        scope = Scope.SECTOR;
+        scopeName = name;
+    }
+
     public void showList(String name) {
-        filter = Filter.LIST;
-        listName = name;
+        scope = Scope.LIST;
+        scopeName = name;
         lookedUp.clear();
+    }
+
+    public boolean showing(Scope s, String name) {
+        return scope == s && (s == Scope.ALL || java.util.Objects.equals(scopeName, name));
+    }
+
+    /** Call after a saved list is deleted, so the view doesn't keep showing it. */
+    public void listRemoved(String name) {
+        if (showing(Scope.LIST, name)) showAll();
+    }
+
+    /** "All stocks", "Tech", or "\u2605 My list". */
+    public String scopeLabel() {
+        return switch (scope) {
+            case ALL -> "All stocks";
+            case SECTOR -> scopeName;
+            case LIST -> "\u2605 " + scopeName;
+        };
+    }
+
+    /** The scope's stocks in order, or null for every stock on the board. */
+    public List<String> scopeSymbols() {
+        return switch (scope) {
+            case ALL -> null;
+            case SECTOR -> Catalog.sector(scopeName).map(Catalog.Sector::symbols).orElse(List.of());
+            case LIST -> {
+                SavedLists.StockList list = scopeName == null ? null : SavedLists.get(scopeName);
+                yield list == null ? List.of() : list.symbols();
+            }
+        };
+    }
+
+    /** Stocks in the scope that have no price on the board yet. */
+    public List<String> missing() {
+        List<String> symbols = scopeSymbols();
+        if (symbols == null) return List.of();
+        List<String> out = new ArrayList<>();
+        for (String s : symbols) if (ClientMarketData.quote(s) == null) out.add(s);
+        return out;
+    }
+
+    /** How many stocks of a sector have a price on the board. */
+    public static int onBoard(Catalog.Sector sector) {
+        int n = 0;
+        for (String s : sector.symbols()) if (ClientMarketData.quote(s) != null) n++;
+        return n;
     }
 
     /** Clicking a column: first click sorts (high to low for numbers, A to Z for names), second reverses, third clears. */
@@ -50,30 +115,31 @@ public final class MarketView {
     }
 
     public List<Payloads.QuoteEntry> rows() {
-        List<Payloads.QuoteEntry> out = new ArrayList<>();
-        if (filter == Filter.LIST) {
-            SavedLists.StockList list = listName == null ? null : SavedLists.get(listName);
-            if (list != null) {
-                for (String symbol : list.symbols()) {
-                    Payloads.QuoteEntry q = ClientMarketData.quote(symbol);
-                    if (q != null) {
-                        out.add(q);
-                    } else if (lookedUp.add(symbol)) {
-                        // Not on the board yet: ask the server to start tracking it.
-                        Services.NETWORK.sendToServer(new Payloads.LookupRequest(symbol));
-                    }
+        List<Payloads.QuoteEntry> base = new ArrayList<>();
+        List<String> symbols = scopeSymbols();
+        if (symbols == null) {
+            base.addAll(ClientMarketData.quotes());
+        } else {
+            for (String symbol : symbols) {
+                Payloads.QuoteEntry q = ClientMarketData.quote(symbol);
+                if (q != null) {
+                    base.add(q);
+                } else if (scope == Scope.LIST && lookedUp.add(symbol)) {
+                    // A saved stock the server isn't tracking: ask it to start. (Sector stocks are all
+                    // tracked; they're just still loading.)
+                    Services.NETWORK.sendToServer(new Payloads.LookupRequest(symbol));
                 }
             }
-        } else {
-            for (Payloads.QuoteEntry q : ClientMarketData.quotes()) {
-                boolean keep = switch (filter) {
-                    case ALL, LIST -> true;
-                    case UP -> q.previousClose() > 0 && q.price() > q.previousClose();
-                    case DOWN -> q.previousClose() > 0 && q.price() < q.previousClose();
-                    case MINE -> ClientMarketData.holding(q.symbol()) != null;
-                };
-                if (keep) out.add(q);
-            }
+        }
+        List<Payloads.QuoteEntry> out = new ArrayList<>();
+        for (Payloads.QuoteEntry q : base) {
+            boolean keep = switch (filter) {
+                case ALL -> true;
+                case UP -> q.previousClose() > 0 && q.price() > q.previousClose();
+                case DOWN -> q.previousClose() > 0 && q.price() < q.previousClose();
+                case MINE -> ClientMarketData.holding(q.symbol()) != null;
+            };
+            if (keep) out.add(q);
         }
         Comparator<Payloads.QuoteEntry> c = switch (sort) {
             case NONE -> null;
@@ -83,6 +149,40 @@ public final class MarketView {
         };
         if (c != null) out.sort(descending ? c.reversed() : c);
         return out;
+    }
+
+    /** Why the list is empty, for the message shown in its place. */
+    public String emptyMessage() {
+        Payloads.MarketSnapshot snap = ClientMarketData.snapshot();
+        if (ClientMarketData.quotes().isEmpty()) {
+            return snap != null && !snap.error().isEmpty() ? snap.error()
+                    : net.minecraft.network.chat.Component.translatable("screen.stockmarket.no_prices").getString();
+        }
+        if (filter == Filter.MINE && scope == Scope.ALL) {
+            return net.minecraft.network.chat.Component.translatable("screen.stockmarket.none_owned").getString();
+        }
+        if (scope == Scope.LIST && scopeSymbols().isEmpty()) {
+            return SavedLists.FAVORITES.equals(scopeName) ? "No favorites yet. Click \u2606 next to a stock's name to add it here."
+                    : "This list is empty.";
+        }
+        if (scope != Scope.ALL && !missing().isEmpty() && rowsIgnoringFilter() == 0) {
+            return scope == Scope.LIST ? "Loading the stocks in this list..."
+                    : "Loading prices for " + scopeName + ". A server fetches a few hundred stocks over its first few minutes.";
+        }
+        return switch (filter) {
+            case UP -> "Nothing here is up today.";
+            case DOWN -> "Nothing here is down today.";
+            case MINE -> "You don't own any of these.";
+            case ALL -> net.minecraft.network.chat.Component.translatable("screen.stockmarket.no_matches").getString();
+        };
+    }
+
+    private int rowsIgnoringFilter() {
+        List<String> symbols = scopeSymbols();
+        if (symbols == null) return ClientMarketData.quotes().size();
+        int n = 0;
+        for (String s : symbols) if (ClientMarketData.quote(s) != null) n++;
+        return n;
     }
 
     // ------------------------------------------------------------------------- portfolio totals

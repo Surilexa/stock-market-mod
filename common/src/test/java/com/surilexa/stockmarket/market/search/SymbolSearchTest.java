@@ -80,29 +80,33 @@ class SymbolSearchTest {
     }
 
     @Test
-    void severalCompaniesInOneQuery() {
-        List<SymbolSearch.Group> groups = SymbolSearch.search(INDEX, "nvidia apple google", 5);
-        assertEquals(3, groups.size());
+    void oneQueryIsOneCompany() {
+        List<SymbolSearch.Group> groups = SymbolSearch.search(INDEX, "nvidia", 10);
+        assertEquals(1, groups.size());
         assertEquals("NVDA", groups.get(0).matches().get(0).info().symbol());
-        assertEquals("AAPL", groups.get(1).matches().get(0).info().symbol());
-        assertEquals("GOOGL", groups.get(2).matches().get(0).info().symbol());
+        // Several companies in one search are no longer split up.
+        List<SymbolSearch.Group> several = SymbolSearch.search(INDEX, "nvidia apple google", 10);
+        assertEquals(1, several.size());
+        assertTrue(several.get(0).matches().isEmpty());
     }
 
     @Test
-    void multiWordNamesStayTogether() {
-        List<SymbolSearch.Group> groups = SymbolSearch.search(INDEX, "bank of america tesla", 5);
-        assertEquals(2, groups.size());
-        assertEquals("BAC", groups.get(0).matches().get(0).info().symbol());
-        assertEquals("TSLA", groups.get(1).matches().get(0).info().symbol());
+    void fullNamesAndExtraWordsStillMatch() {
+        assertEquals("NVDA", top("nvidia corp"));
+        assertEquals("NVDA", top("NVIDIA Corporation"));
+        assertEquals("AAPL", top("apple inc"));
+        assertEquals("NVDA", top("nvidia stock"));
+        assertEquals("HD", top("the home depot"));
+        assertEquals("JPM", top("jp morgan"));
     }
 
     @Test
-    void commasSeparateCompanies() {
-        List<SymbolSearch.Group> groups = SymbolSearch.search(INDEX, "home depot, walmart,nvda", 5);
-        assertEquals(3, groups.size());
-        assertEquals("HD", groups.get(0).matches().get(0).info().symbol());
-        assertEquals("WMT", groups.get(1).matches().get(0).info().symbol());
-        assertEquals("NVDA", groups.get(2).matches().get(0).info().symbol());
+    void wordsCanBeShortOrMisspelled() {
+        assertEquals("BAC", top("bank amer"));
+        assertEquals("BAC", top("bank of amercia"));
+        assertEquals("BAC", top("bnak of america"));
+        assertEquals("HD", top("home depto"));
+        assertEquals("KO", top("coca cloa"));
     }
 
     @Test

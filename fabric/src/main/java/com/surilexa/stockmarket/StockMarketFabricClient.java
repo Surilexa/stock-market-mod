@@ -24,6 +24,7 @@ public class StockMarketFabricClient implements ClientModInitializer {
         ClientPlayNetworking.registerGlobalReceiver(Payloads.SearchResults.TYPE, (p, ctx) -> ClientMarketData.onSearchResults(p));
         ClientPlayNetworking.registerGlobalReceiver(Payloads.ChartData.TYPE, (p, ctx) -> ClientMarketData.onChart(p));
         ClientPlayNetworking.registerGlobalReceiver(Payloads.NewsData.TYPE, (p, ctx) -> ClientMarketData.onNews(p));
+        ClientPlayNetworking.registerGlobalReceiver(Payloads.Leaderboard.TYPE, (p, ctx) -> ClientMarketData.onLeaderboard(p));
         ClientPlayNetworking.registerGlobalReceiver(Payloads.OpenScreen.TYPE, (p, ctx) -> StockClient.onOpenScreen(p));
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> ClientMarketData.clear());
     }

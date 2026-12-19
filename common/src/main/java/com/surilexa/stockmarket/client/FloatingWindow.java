@@ -13,10 +13,6 @@ import java.util.List;
 public abstract class FloatingWindow {
     static final int TITLE_H = 14;
     static final int GRIP = 9;
-    private static final int BORDER = 0xFF5A6878;
-    private static final int BG = 0xF2121619;
-    private static final int TITLE_BG = 0xFF26303A;
-    private static final int TITLE_TEXT = 0xFFFFCC44;
 
     protected int x;
     protected int y;
@@ -85,21 +81,21 @@ public abstract class FloatingWindow {
     }
 
     void draw(GuiGraphicsExtractor g, Font font, int mouseX, int mouseY) {
-        g.fill(x - 1, y - 1, x + w + 1, y + h + 1, BORDER);
-        g.fill(x, y, x + w, y + h, BG);
-        g.fill(x, y, x + w, y + TITLE_H, TITLE_BG);
+        g.fill(x - 1, y - 1, x + w + 1, y + h + 1, Theme.POPUP_BORDER);
+        g.fill(x, y, x + w, y + h, Theme.POPUP_BG);
+        g.fill(x, y, x + w, y + TITLE_H, Theme.POPUP_TITLE);
         String t = font.plainSubstrByWidth(title(), w - TITLE_H - 8);
-        g.text(font, t, x + 5, y + 3, TITLE_TEXT, false);
+        g.text(font, t, x + 5, y + 3, Theme.POPUP_TITLE_TEXT, false);
         boolean hoverClose = overClose(mouseX, mouseY);
-        if (hoverClose) g.fill(x + w - TITLE_H, y, x + w, y + TITLE_H, 0xFFB03040);
-        g.text(font, "\u2715", x + w - TITLE_H + (TITLE_H - font.width("\u2715")) / 2, y + 3, hoverClose ? 0xFFFFFFFF : 0xFFC0C8D0, false);
+        if (hoverClose) g.fill(x + w - TITLE_H, y, x + w, y + TITLE_H, Theme.CLOSE_HOT);
+        g.text(font, "\u2715", x + w - TITLE_H + (TITLE_H - font.width("\u2715")) / 2, y + 3, hoverClose ? 0xFFFFFFFF : Theme.CLOSE_GLYPH, false);
 
         g.enableScissor(x, y + TITLE_H, x + w, y + h);
         drawContent(g, font, x + 6, y + TITLE_H + 4, w - 12, h - TITLE_H - 8, mouseX, mouseY);
         g.disableScissor();
 
         if (resizable) {
-            int gc = overGrip(mouseX, mouseY) || resizing ? 0xFFFFFFFF : 0xFF8A949E;
+            int gc = overGrip(mouseX, mouseY) || resizing ? Theme.GRIP_HOT : Theme.GRIP;
             for (int i = 0; i < 3; i++) {
                 int off = 3 + i * 3;
                 g.fill(x + w - off, y + h - 3, x + w - off + 2, y + h - 1, gc);

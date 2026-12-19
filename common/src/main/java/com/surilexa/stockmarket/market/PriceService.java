@@ -35,7 +35,19 @@ import java.util.concurrent.atomic.AtomicLong;
  * keeps the latest quote per symbol, and never blocks the server thread.
  */
 public final class PriceService {
-    private static final long MIN_FINNHUB_SPACING_MS = 1100; // free tier: 60 requests/minute
+    private static final long MIN_FINNHUB_SPACING_MS = 1200; // free tier: 60 requests/minute, leave room for lookups and news
+    /** How often a stock someone is looking at (or has an open order for) is refreshed when it isn't on the live stream. */
+    private static final long HOT_REFRESH_MS = 15_000;
+    /** How often the stock open in someone's ticket is refreshed when it isn't on the live stream. */
+    private static final long SELECTED_REFRESH_MS = 5_000;
+    /** With batch requests (Alpaca), how often the stocks players look at are refreshed together, in seconds. */
+    private static final int HOT_BATCH_SECONDS = 5;
+    /** How long a player's "looking at these stocks" lasts without being renewed. */
+    private static final long FOCUS_TTL_MS = 90_000;
+    /** Refresh interval while the market is closed, when prices barely move. */
+    private static final long CLOSED_REFRESH_MS = 30 * 60_000;
+    /** Finnhub's free websocket streams at most 50 symbols. */
+    private static final int STREAM_LIMIT = 50;
     private static final long STATUS_INTERVAL_MS = 60_000;
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
@@ -44,8 +56,18 @@ public final class PriceService {
     private final Path cacheFile;
     private final Map<String, Quote> quotes = new ConcurrentHashMap<>();
     private final List<String> watchlist = new CopyOnWriteArrayList<>();
+    /** When each symbol last got a full quote over REST (the stream only updates the price). */
+    private final Map<String, Long> restFetchedAt = new ConcurrentHashMap<>();
+    /** What each player is looking at right now, so those prices refresh first. */
+    private final Map<java.util.UUID, Focus> focus = new ConcurrentHashMap<>();
+    private volatile java.util.Set<String> orderSymbols = java.util.Set.of();
+    private final AtomicInteger slot = new AtomicInteger();
+
+    /** What one player has on screen: the stock open in their ticket (or null) and the rows they can see. */
+    private record Focus(String selected, List<String> symbols, long at) {}
+    /** Stocks the batch source (Alpaca) didn't return, left for Finnhub's one-at-a-time loop. */
+    private final java.util.Set<String> batchMissing = ConcurrentHashMap.newKeySet();
     private final AtomicLong version = new AtomicLong();
-    private final AtomicInteger cursor = new AtomicInteger();
     private final ScheduledExecutorService scheduler;
     private final MarketDataProvider finnhub = new FinnhubProvider();
     private final AlpacaProvider alpaca = new AlpacaProvider();
@@ -60,8 +82,14 @@ public final class PriceService {
     private FinnhubStream stream;
 
     /** One price per symbol every {@link #SAMPLE_MINUTES} minutes during today's session, for the Computer's charts. */
-    public static final int SAMPLE_MINUTES = 5;
+    public static final int SAMPLE_MINUTES = 1;
+    /** A whole session of one-minute samples (390), plus the previous close. */
+    private static final int MAX_INTRADAY = 400;
     private final Map<String, List<Float>> intraday = new ConcurrentHashMap<>();
+    /** When each symbol's quote that went into the last sample was fetched, to tell new prices from repeats. */
+    private final Map<String, Long> sampledFetch = new ConcurrentHashMap<>();
+    /** How many samples at the end of each symbol's list repeat an old price, waiting to be smoothed. */
+    private final Map<String, Integer> staleSamples = new ConcurrentHashMap<>();
     private volatile String intradayDay = "";
     private final AtomicLong historyVersion = new AtomicLong();
 
@@ -93,7 +121,8 @@ public final class PriceService {
         stop();
         PriceService service = new PriceService(worldDataDir.resolve("prices.json"));
         service.loadCache();
-        service.watchlist.addAll(StockConfig.get().tickers);
+        service.track(StockConfig.get().tickers);
+        if (StockConfig.get().browseCatalog) service.track(Catalog.symbols());
         com.surilexa.stockmarket.market.search.SymbolDirectory.load(worldDataDir);
         instance = service;
         service.begin();
@@ -126,18 +155,34 @@ public final class PriceService {
             }
         }, 15, 6 * 3600, TimeUnit.SECONDS);
         scheduler.scheduleAtFixedRate(this::sampleSafely, 30, SAMPLE_MINUTES * 60L, TimeUnit.SECONDS);
-        if (primary().supportsBatch()) {
+        // The small charts in the stock list come from Alpaca's bars when the server has Alpaca keys.
+        scheduler.scheduleWithFixedDelay(this::refreshLinesSafely, 20, 30, TimeUnit.SECONDS);
+        boolean batch = bulk().supportsBatch();
+        if (batch) {
+            // Alpaca: every stock in batches of 50, and what players are looking at every few seconds.
             scheduler.scheduleWithFixedDelay(this::pollAllSafely, 1, config.pollIntervalSeconds, TimeUnit.SECONDS);
-        } else {
+            scheduler.scheduleWithFixedDelay(this::pollHotSafely, 5, HOT_BATCH_SECONDS, TimeUnit.SECONDS);
+        }
+        if (!batch || finnhub.isConfigured()) {
+            // Finnhub, one stock per request: everything when it's the only source, otherwise just the
+            // stocks the batch source doesn't have.
             scheduler.schedule(this::pollNextLoop, 1, TimeUnit.SECONDS);
         }
         if (config.hasFinnhub() && config.finnhubWebsocket) {
             stream = new FinnhubStream(config.finnhubApiKey.trim(), this::onStreamTrade, scheduler);
-            stream.setSymbols(watchlist);
+            stream.setSymbols(streamSymbols());
             stream.start();
+            scheduler.scheduleWithFixedDelay(() -> {
+                try {
+                    if (stream != null) stream.setSymbols(streamSymbols());
+                } catch (RuntimeException e) {
+                    StockMarket.LOG.error("Unexpected error while updating the live stream", e);
+                }
+            }, 10, 10, TimeUnit.SECONDS);
         }
-        StockMarket.LOG.info("Tracking {} symbols via {}{}", watchlist.size(), primary().name(),
-                secondary().map(p -> " (fallback: " + p.name() + ")").orElse(""));
+        StockMarket.LOG.info("Tracking {} symbols via {}{}{}", watchlist.size(), primary().name(),
+                secondary().map(p -> " (fallback: " + p.name() + ")").orElse(""),
+                bulk() != primary() ? "; " + bulk().name() + " refreshes them in batches" : "");
     }
 
     private void shutdown() {
@@ -154,6 +199,15 @@ public final class PriceService {
         return alpaca;
     }
 
+    /**
+     * Who refreshes every tracked stock: Alpaca's batch snapshots (50 stocks a request) whenever the
+     * server has Alpaca keys, even with Finnhub as the primary, since Finnhub's free plan only gets
+     * one stock per request. Finnhub still streams live trades and fills in what Alpaca lacks.
+     */
+    private MarketDataProvider bulk() {
+        return alpaca.isConfigured() ? alpaca : primary();
+    }
+
     private Optional<MarketDataProvider> secondary() {
         MarketDataProvider p = primary();
         MarketDataProvider other = p == finnhub ? alpaca : finnhub;
@@ -162,18 +216,21 @@ public final class PriceService {
 
     // ----------------------------------------------------------------------------------- polling
 
-    /** Finnhub: one symbol per request, spaced so a full pass takes about pollIntervalSeconds. */
+    /**
+     * Finnhub: one symbol per request, at most one request every {@link #MIN_FINNHUB_SPACING_MS}.
+     * Each request goes to the stock that most needs it (see {@link #nextToPoll}).
+     */
     private void pollNextLoop() {
         long delay = MIN_FINNHUB_SPACING_MS;
         try {
-            List<String> symbols = List.copyOf(watchlist);
-            if (!symbols.isEmpty() && System.currentTimeMillis() >= backoffUntil) {
-                String symbol = symbols.get(Math.floorMod(cursor.getAndIncrement(), symbols.size()));
-                fetchWithFallback(List.of(symbol));
-                long interval = StockConfig.get().pollIntervalSeconds * 1000L;
-                // With a live stream, REST polling only refreshes daily stats, so it can go slower.
-                if (stream != null && stream.isConnected()) interval *= 5;
-                delay = Math.max(MIN_FINNHUB_SPACING_MS, interval / symbols.size());
+            long now = System.currentTimeMillis();
+            if (now >= backoffUntil) {
+                String symbol = nextToPoll(now);
+                if (symbol != null) {
+                    fetchWithFallback(List.of(symbol));
+                } else {
+                    delay = 1000; // nothing due yet
+                }
             }
         } catch (RuntimeException e) {
             StockMarket.LOG.error("Unexpected error while polling prices", e);
@@ -184,14 +241,179 @@ public final class PriceService {
         }
     }
 
+    /**
+     * Picks the next stock to refresh. Two of every three requests go to stocks players are looking
+     * at or have orders for (every {@link #HOT_REFRESH_MS} unless they're on the live stream); the
+     * rest go round every tracked stock, most overdue first. Stocks on the live stream only need
+     * their daily numbers refreshed now and then. With a few hundred stocks a full round takes a few
+     * minutes on Finnhub's free plan.
+     */
+    String nextToPoll(long now) {
+        boolean open = status.open();
+        long base = StockConfig.get().pollIntervalSeconds * 1000L;
+        java.util.Set<String> hot = hotSymbols(now);
+        java.util.Set<String> selected = selectedSymbols(now);
+        java.util.Set<String> live = liveSymbols();
+        // With a batch source the batches cover everything else; only fill in what they missed.
+        boolean onlyMissing = bulk().supportsBatch() && bulk() != finnhub;
+        String selectedPick = null;
+        long selectedAge = -1;
+        String hotPick = null;
+        long hotAge = -1;
+        String pick = null;
+        double best = 1.0;
+        for (String s : watchlist) {
+            if (onlyMissing && !batchMissing.contains(s)) continue;
+            long last = restFetchedAt.getOrDefault(s, 0L);
+            long age = now - last;
+            boolean isLive = live.contains(s);
+            if (selected.contains(s) && !isLive) {
+                // The stock open in a ticket comes first, every few seconds.
+                if (age >= (open ? SELECTED_REFRESH_MS : 60_000L) && age > selectedAge) {
+                    selectedPick = s;
+                    selectedAge = age;
+                }
+                continue;
+            }
+            if (hot.contains(s) && !isLive) {
+                if (age >= (open ? HOT_REFRESH_MS : 2 * 60_000L) && age > hotAge) {
+                    hotPick = s;
+                    hotAge = age;
+                }
+                continue;
+            }
+            long target = !open ? CLOSED_REFRESH_MS : isLive ? base * 5 : base;
+            double score = last == 0 ? 1e12 : (double) age / target;
+            if (score > best) {
+                best = score;
+                pick = s;
+            }
+        }
+        if (selectedPick != null) return selectedPick;
+        if (hotPick != null && (pick == null || slot.incrementAndGet() % 3 != 0)) return hotPick;
+        return pick;
+    }
+
+    /** Alpaca: refreshes the stocks players are looking at between full passes. */
+    private void pollHotSafely() {
+        try {
+            long now = System.currentTimeMillis();
+            if (now < backoffUntil) return;
+            List<String> hot = new ArrayList<>();
+            for (String s : hotSymbols(now)) {
+                if (now - restFetchedAt.getOrDefault(s, 0L) >= HOT_BATCH_SECONDS * 1000L - 500) hot.add(s);
+            }
+            if (!hot.isEmpty()) fetchBatch(hot);
+        } catch (RuntimeException e) {
+            StockMarket.LOG.error("Unexpected error while polling prices", e);
+        }
+    }
+
+    // ------------------------------------------------------------------------- what to refresh
+
+    /**
+     * Remembers which stocks a player is looking at: the one open in their ticket ({@code selected},
+     * or null) and their screen's visible rows.
+     */
+    public void focus(java.util.UUID player, String selected, List<String> symbols) {
+        if (symbols.isEmpty() && selected == null) {
+            focus.remove(player);
+        } else {
+            List<String> all = new ArrayList<>();
+            if (selected != null) all.add(selected);
+            for (String s : symbols) if (!all.contains(s)) all.add(s);
+            focus.put(player, new Focus(selected, List.copyOf(all), System.currentTimeMillis()));
+        }
+    }
+
+    /** The stocks open in players' tickets right now. */
+    java.util.Set<String> selectedSymbols(long now) {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        for (Focus f : focus.values()) {
+            if (f.selected() != null && now - f.at() < FOCUS_TTL_MS) out.add(f.selected());
+        }
+        out.retainAll(java.util.Set.copyOf(watchlist));
+        return out;
+    }
+
+    public void forget(java.util.UUID player) {
+        focus.remove(player);
+    }
+
+    /** Stocks with open limit orders. They need fresh prices so orders fill on time. */
+    public void setOrderSymbols(java.util.Set<String> symbols) {
+        if (!symbols.equals(orderSymbols)) {
+            orderSymbols = java.util.Set.copyOf(symbols);
+            track(symbols);
+        }
+    }
+
+    /** Order symbols, then what players looked at most recently. */
+    java.util.Set<String> hotSymbols(long now) {
+        java.util.Set<String> hot = new java.util.LinkedHashSet<>(orderSymbols);
+        focus.values().removeIf(f -> now - f.at() >= FOCUS_TTL_MS);
+        focus.values().stream()
+                .filter(f -> now - f.at() < FOCUS_TTL_MS)
+                .sorted(java.util.Comparator.comparingLong(Focus::at).reversed())
+                .forEach(f -> hot.addAll(f.symbols()));
+        hot.retainAll(java.util.Set.copyOf(watchlist));
+        return hot;
+    }
+
+    private java.util.Set<String> liveSymbols() {
+        FinnhubStream s = stream;
+        return s != null && s.isConnected() ? s.symbols() : java.util.Set.of();
+    }
+
+    /** The 50 stocks on Finnhub's live stream: orders, what players are looking at, then the board's first rows. */
+    private List<String> streamSymbols() {
+        java.util.Set<String> want = new java.util.LinkedHashSet<>(hotSymbols(System.currentTimeMillis()));
+        for (String s : watchlist) {
+            if (want.size() >= STREAM_LIMIT) break;
+            want.add(s);
+        }
+        return want.stream().limit(STREAM_LIMIT).toList();
+    }
+
     private void pollAllSafely() {
         try {
             if (System.currentTimeMillis() >= backoffUntil) {
-                fetchWithFallback(List.copyOf(watchlist));
+                fetchBatch(List.copyOf(watchlist));
             }
         } catch (RuntimeException e) {
             StockMarket.LOG.error("Unexpected error while polling prices", e);
         }
+    }
+
+    /**
+     * Fetches many stocks from the batch source. Stocks it doesn't have are left for Finnhub's
+     * one-at-a-time loop instead of being asked for all at once, which would use up Finnhub's
+     * per-minute limit in one go.
+     */
+    private Map<String, Quote> fetchBatch(Collection<String> symbols) {
+        MarketDataProvider p = bulk();
+        if (!p.supportsBatch()) return fetchWithFallback(symbols);
+        if (symbols.isEmpty()) return Map.of();
+        Map<String, Quote> got;
+        try {
+            got = new java.util.HashMap<>(p.fetchQuotes(symbols));
+            lastError = "";
+        } catch (MarketDataProvider.ProviderException e) {
+            noteError(p, e);
+            return Map.of();
+        }
+        long now = System.currentTimeMillis();
+        for (String s : symbols) {
+            if (got.containsKey(s)) {
+                batchMissing.remove(s);
+            } else if (finnhub.isConfigured() && p != finnhub) {
+                batchMissing.add(s);
+            } else {
+                restFetchedAt.put(s, now); // nobody else will find it; don't ask again right away
+            }
+        }
+        store(got, now);
+        return got;
     }
 
     /** Fetches from the primary provider, then fills anything missing from the fallback. */
@@ -217,6 +439,14 @@ public final class PriceService {
             });
         }
         long now = System.currentTimeMillis();
+        for (String s : symbols) restFetchedAt.put(s, now); // also when not found, so it isn't retried right away
+        store(got, now);
+        return got;
+    }
+
+    /** Saves fetched quotes, keeping a newer streamed price but taking the daily numbers from REST. */
+    private void store(Map<String, Quote> got, long now) {
+        got.forEach((symbol, q) -> restFetchedAt.put(symbol, now));
         got.forEach((symbol, q) -> {
             Quote old = quotes.get(symbol);
             // Keep a newer streamed price, but take the daily stats from REST.
@@ -227,7 +457,6 @@ public final class PriceService {
             quotes.put(symbol, q);
         });
         if (!got.isEmpty()) version.incrementAndGet();
-        return got;
     }
 
     private void noteError(MarketDataProvider p, MarketDataProvider.ProviderException e) {
@@ -277,6 +506,7 @@ public final class PriceService {
             String today = MarketHours.today();
             if (!today.equals(intradayDay)) {
                 intraday.clear();
+                staleSamples.clear();
                 intradayDay = today;
             }
             for (String symbol : watchlist) {
@@ -284,8 +514,9 @@ public final class PriceService {
                 if (q == null) continue;
                 List<Float> points = intraday.computeIfAbsent(symbol, k -> new CopyOnWriteArrayList<>());
                 if (points.isEmpty() && q.previousClose() > 0) points.add((float) q.previousClose());
-                points.add((float) q.price());
-                while (points.size() > 120) points.remove(0);
+                Long before = sampledFetch.put(symbol, q.fetchedAt());
+                boolean fresh = before == null || q.fetchedAt() != before;
+                addSample(points, (float) q.price(), fresh, symbol);
                 java.util.TreeMap<String, Float> closes = daily.computeIfAbsent(symbol, k -> new java.util.TreeMap<>());
                 synchronized (closes) {
                     closes.put(today, (float) q.price());
@@ -299,12 +530,51 @@ public final class PriceService {
         }
     }
 
-    /** Today's sampled prices per symbol. The first point is the previous close when known. */
+    /**
+     * Adds one minute's price. A stock that wasn't refreshed since the last sample repeats its old
+     * price for now; when a new price comes in, those repeats are smoothed into a straight line from
+     * the old price to the new one, so charts don't show stairs.
+     */
+    private void addSample(List<Float> points, float price, boolean fresh, String symbol) {
+        int stale = staleSamples.getOrDefault(symbol, 0);
+        if (fresh) {
+            int from = points.size() - 1 - stale;
+            if (stale > 0 && from >= 0) {
+                float start = points.get(from);
+                for (int i = 1; i <= stale; i++) points.set(from + i, start + (price - start) * i / (stale + 1));
+            }
+            points.add(price);
+            staleSamples.put(symbol, 0);
+        } else {
+            points.add(points.isEmpty() ? price : points.get(points.size() - 1));
+            staleSamples.put(symbol, stale + 1);
+        }
+        while (points.size() > MAX_INTRADAY) points.remove(0);
+        staleSamples.put(symbol, Math.min(staleSamples.get(symbol), points.size() - 1));
+    }
+
+    /**
+     * The latest session's sampled prices per symbol: today's, or the last trading day's until the
+     * market opens again (so charts aren't empty at night and on weekends). The first point is the
+     * previous close when known.
+     */
     public Map<String, List<Float>> intraday() {
         Map<String, List<Float>> copy = new java.util.HashMap<>();
-        if (!MarketHours.today().equals(intradayDay)) return copy;
         intraday.forEach((k, v) -> copy.put(k, List.copyOf(v)));
         return copy;
+    }
+
+    /** Small charts from Alpaca's bars (see {@link ChartService#lines()}); empty without Alpaca keys. */
+    public Map<String, float[]> alpacaLines() {
+        return charts.lines();
+    }
+
+    private void refreshLinesSafely() {
+        try {
+            if (charts.refreshLines(watchlist, status.open())) historyVersion.incrementAndGet();
+        } catch (RuntimeException e) {
+            StockMarket.LOG.error("Unexpected error while fetching the small charts", e);
+        }
     }
 
     /** Recorded daily closes for one symbol, oldest first. A copy. */
@@ -362,41 +632,53 @@ public final class PriceService {
      * watch list when the config allows it and there is room.
      */
     public CompletableFuture<Optional<Quote>> lookup(String symbol) {
+        return fresh(symbol, 30_000);
+    }
+
+    /**
+     * The cached quote if it is at most {@code maxAgeMs} old, otherwise a new one fetched in the
+     * background (falling back to the cached one if the fetch fails). Unlisted symbols that are
+     * found are added to the board when the config allows it and there is room.
+     */
+    public CompletableFuture<Optional<Quote>> fresh(String symbol, long maxAgeMs) {
         Quote cached = quotes.get(symbol);
         if (!hasAnyProvider()) {
             return CompletableFuture.completedFuture(Optional.ofNullable(cached));
         }
-        if (cached != null && System.currentTimeMillis() - cached.fetchedAt() < 30_000) {
+        if (cached != null && System.currentTimeMillis() - cached.fetchedAt() <= maxAgeMs) {
             return CompletableFuture.completedFuture(Optional.of(cached));
         }
         return CompletableFuture.supplyAsync(() -> {
             Map<String, Quote> got = fetchWithFallback(List.of(symbol));
             Quote q = got.get(symbol);
-            if (q != null && !watchlist.contains(symbol)) {
-                maybeWatch(symbol);
+            if (q != null && !watchlist.contains(symbol) && StockConfig.get().allowUnlistedSymbols) {
+                track(List.of(symbol));
             }
             return Optional.ofNullable(q != null ? q : quotes.get(symbol));
         }, scheduler);
     }
 
-    private void maybeWatch(String symbol) {
-        if (!StockConfig.get().allowUnlistedSymbols || watchlist.size() >= StockConfig.MAX_TICKERS) return;
-        watchlist.add(symbol);
-        if (stream != null) stream.setSymbols(watchlist);
+    /** Adds symbols to the board, in order, while there is room. Returns how many were added. */
+    public int track(java.util.Collection<String> symbols) {
+        int added = 0;
+        synchronized (watchlist) {
+            for (String symbol : symbols) {
+                if (symbol == null || watchlist.contains(symbol) || watchlist.size() >= StockConfig.MAX_TRACKED) continue;
+                watchlist.add(symbol);
+                added++;
+            }
+        }
+        return added;
     }
 
     public boolean addToWatchlist(String symbol) {
-        if (watchlist.contains(symbol) || watchlist.size() >= StockConfig.MAX_TICKERS) return false;
-        watchlist.add(symbol);
-        if (stream != null) stream.setSymbols(watchlist);
+        if (track(List.of(symbol)) == 0) return false;
         lookup(symbol);
         return true;
     }
 
     public boolean removeFromWatchlist(String symbol) {
-        boolean removed = watchlist.remove(symbol);
-        if (removed && stream != null) stream.setSymbols(watchlist);
-        return removed;
+        return watchlist.remove(symbol);
     }
 
     public boolean isStreaming() {

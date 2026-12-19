@@ -23,6 +23,15 @@ import java.util.UUID;
 public final class MarketSync {
     private static long lastSentVersion = -1;
     private static long lastHistoryVersion = -1;
+    private static long lastHistorySentAt;
+    /** Sparklines are about 70 pixels wide, so this many points a stock is plenty. */
+    private static final int HISTORY_POINTS = 60;
+    /** Today's sparklines go out at most this often; the client adds the live price to their end in between. */
+    private static final long HISTORY_INTERVAL_MS = 120_000;
+    private static final int LEADERBOARD_TOP = 10;
+    private static final long LEADERBOARD_CACHE_MS = 5_000;
+    private static List<com.surilexa.stockmarket.account.Leaderboard.Ranked> leaderboard = List.of();
+    private static long leaderboardAt;
     private static boolean lastSentOpen;
     private static int ticks;
 
@@ -31,12 +40,16 @@ public final class MarketSync {
     public static void reset() {
         lastSentVersion = -1;
         lastHistoryVersion = -1;
+        lastHistorySentAt = 0;
+        leaderboard = List.of();
+        leaderboardAt = 0;
         ticks = 0;
     }
 
     /** Called every server tick. */
     public static void tick(MinecraftServer server) {
         ticks++;
+        com.surilexa.stockmarket.trade.OrderService.tick(server);
         int interval = StockConfig.get().clientSyncIntervalSeconds * 20;
         if (ticks % interval == 0) {
             PriceService.getIfRunning().ifPresent(prices -> {
@@ -52,8 +65,10 @@ public final class MarketSync {
         }
         if (ticks % 100 == 0) {
             PriceService.getIfRunning().ifPresent(prices -> {
-                if (prices.historyVersion() != lastHistoryVersion) {
+                long now = System.currentTimeMillis();
+                if (prices.historyVersion() != lastHistoryVersion && now - lastHistorySentAt >= HISTORY_INTERVAL_MS) {
                     lastHistoryVersion = prices.historyVersion();
+                    lastHistorySentAt = now;
                     Payloads.PriceHistory history = buildHistory(prices);
                     for (ServerPlayer player : server.getPlayerList().getPlayers()) {
                         if (Services.NETWORK.canSend(player, Payloads.PriceHistory.TYPE)) Services.NETWORK.sendToPlayer(player, history);
@@ -76,6 +91,7 @@ public final class MarketSync {
     public static void onPlayerJoin(ServerPlayer player) {
         TradeService.account(player); // create the account on first join
         sendAll(player);
+        com.surilexa.stockmarket.trade.OrderService.deliverNotices(player);
     }
 
     public static void sendAll(ServerPlayer player) {
@@ -93,6 +109,17 @@ public final class MarketSync {
         List<Payloads.Holding> holdings = new ArrayList<>();
         account.positions.forEach((symbol, pos) ->
                 holdings.add(new Payloads.Holding(symbol, pos.shares.toPlainString(), pos.costBasis.toPlainString())));
+        List<Payloads.OrderEntry> orders = new ArrayList<>();
+        for (Account.Order o : account.orders) {
+            int kind = switch (o.type) {
+                case STOP -> Payloads.KIND_STOP;
+                case TRAILING_STOP -> Payloads.KIND_TRAILING_STOP;
+                default -> Payloads.KIND_LIMIT;
+            };
+            orders.add(new Payloads.OrderEntry(o.id, o.symbol, o.buy, o.amount, o.limit.toPlainString(), o.placedAt,
+                    Math.max(o.placedAt, o.startsAt), o.expiresAt, (o.buy ? o.heldCash : o.heldShares).toPlainString(), kind,
+                    plain(o.stopPrice), plain(o.trailPercent), plain(o.highWater)));
+        }
         Services.NETWORK.sendToPlayer(player, new Payloads.Portfolio(
                 account.cash.toPlainString(),
                 account.realizedProfit.toPlainString(),
@@ -103,17 +130,92 @@ public final class MarketSync {
                 holdings,
                 account.history.stream()
                         .map(h -> new Payloads.Activity(h.time(), h.action(), h.detail(), h.amount()))
-                        .toList()));
+                        .toList(),
+                config.allowLimitOrders,
+                config.maxOrderHours,
+                orders,
+                config.allowStopOrders,
+                config.maxStopDays,
+                config.maxTrailPercent));
     }
 
+    /** A decimal for a packet, or "" for none. */
+    private static String plain(java.math.BigDecimal value) {
+        return value == null ? "" : value.toPlainString();
+    }
+
+    /**
+     * The small charts for the stock list: each stock's latest session, with the previous close in
+     * front. With Alpaca keys they come from Alpaca's bars, like the big 1D chart; otherwise from the
+     * prices this server samples every minute.
+     */
     private static Payloads.PriceHistory buildHistory(PriceService prices) {
         Map<String, float[]> out = new java.util.HashMap<>();
-        prices.intraday().forEach((symbol, points) -> {
-            float[] values = new float[points.size()];
-            for (int i = 0; i < values.length; i++) values[i] = points.get(i);
-            out.put(symbol, values);
+        prices.intraday().forEach((symbol, points) -> out.put(symbol, downsample(points, HISTORY_POINTS)));
+        prices.alpacaLines().forEach((symbol, line) -> {
+            double previousClose = prices.getQuote(symbol).map(com.surilexa.stockmarket.market.Quote::previousClose).orElse(0.0);
+            float[] points = new float[line.length + 1];
+            points[0] = previousClose > 0 ? (float) previousClose : line[0];
+            System.arraycopy(line, 0, points, 1, line.length);
+            out.put(symbol, points);
         });
         return new Payloads.PriceHistory(out);
+    }
+
+    /** At most {@code max} evenly spread points, always keeping the first and the last. */
+    static float[] downsample(List<Float> points, int max) {
+        int n = points.size();
+        int len = Math.min(n, max);
+        float[] out = new float[len];
+        for (int i = 0; i < len; i++) {
+            int index = len == n ? i : (int) Math.round(i * (n - 1) / (double) (len - 1));
+            out[i] = points.get(index);
+        }
+        return out;
+    }
+
+    // -------------------------------------------------------------------------------- leaderboard
+
+    private static final Map<UUID, Long> lastLeaderboard = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * Sends every leaderboard: net worth, and the biggest gains and losses in dollars and percent.
+     * Each has the top players plus the asking player's own place when they're on it but not in the top.
+     */
+    public static void handleLeaderboard(ServerPlayer player) {
+        if (!allow(lastLeaderboard, player, 1000) || !Services.NETWORK.canSend(player, Payloads.Leaderboard.TYPE)) return;
+        long now = System.currentTimeMillis();
+        if (now - leaderboardAt >= LEADERBOARD_CACHE_MS) {
+            leaderboard = com.surilexa.stockmarket.account.Leaderboard.rank(AccountStore.get().all(),
+                    PriceService.getIfRunning().map(PriceService::snapshot).orElse(Map.of()));
+            leaderboardAt = now;
+        }
+        UUID me = player.getUUID();
+        List<Payloads.Board> boards = new ArrayList<>();
+        for (com.surilexa.stockmarket.account.Leaderboard.Board kind : com.surilexa.stockmarket.account.Leaderboard.Board.values()) {
+            List<com.surilexa.stockmarket.account.Leaderboard.Ranked> ranked =
+                    com.surilexa.stockmarket.account.Leaderboard.board(leaderboard, kind);
+            List<Payloads.LeaderEntry> entries = new ArrayList<>();
+            boolean shown = false;
+            for (int i = 0; i < ranked.size() && i < LEADERBOARD_TOP; i++) {
+                com.surilexa.stockmarket.account.Leaderboard.Ranked r = ranked.get(i);
+                shown |= r.id().equals(me);
+                entries.add(entry(i + 1, r, r.id().equals(me)));
+            }
+            for (int i = LEADERBOARD_TOP; !shown && i < ranked.size(); i++) {
+                if (ranked.get(i).id().equals(me)) {
+                    entries.add(entry(i + 1, ranked.get(i), true));
+                    shown = true;
+                }
+            }
+            boards.add(new Payloads.Board(kind.ordinal(), ranked.size(), entries));
+        }
+        Services.NETWORK.sendToPlayer(player, new Payloads.Leaderboard(boards, leaderboard.size(), leaderboardAt));
+    }
+
+    private static Payloads.LeaderEntry entry(int rank, com.surilexa.stockmarket.account.Leaderboard.Ranked r, boolean you) {
+        return new Payloads.LeaderEntry(rank, r.name(), r.netWorth().toPlainString(), r.profit().toPlainString(),
+                r.percent() == null ? "" : r.percent().toPlainString(), you);
     }
 
     private static void send(ServerPlayer player, Payloads.MarketSnapshot snapshot) {
@@ -128,6 +230,7 @@ public final class MarketSync {
         java.util.Set<String> listed = new java.util.LinkedHashSet<>(prices.watchlist());
         listed.addAll(quotes.keySet());
         for (String symbol : listed) {
+            if (entries.size() >= Payloads.MAX_QUOTES) break;
             Quote q = quotes.get(symbol);
             if (q != null) entries.add(new Payloads.QuoteEntry(symbol,
                     com.surilexa.stockmarket.market.search.SymbolDirectory.name(symbol).orElse(""),
@@ -141,20 +244,78 @@ public final class MarketSync {
 
     // ------------------------------------------------------------------------- request handlers
 
+    /** How old a price can be before a trade fetches a new one first. */
+    private static final long TRADE_PRICE_MAX_AGE_MS = 60_000;
+
     public static void handleTrade(ServerPlayer player, Payloads.TradeRequest request) {
         String symbol = StockConfig.normalizeSymbol(request.symbol());
-        TradeResult result;
         if (symbol == null) {
-            result = TradeResult.fail("Unknown symbol");
-        } else {
-            try {
-                TradeAmount amount = TradeAmount.parse(request.amount());
-                result = request.buy() ? TradeService.buy(player, symbol, amount) : TradeService.sell(player, symbol, amount);
-            } catch (IllegalArgumentException e) {
-                result = TradeResult.fail(e.getMessage());
-            }
+            reply(player, TradeResult.fail("Unknown symbol"));
+            return;
         }
-        reply(player, result);
+        TradeAmount amount;
+        try {
+            amount = TradeAmount.parse(request.amount());
+        } catch (IllegalArgumentException e) {
+            reply(player, TradeResult.fail(e.getMessage()));
+            return;
+        }
+        withFreshPrice(player, symbol, () -> reply(player,
+                request.buy() ? TradeService.buy(player, symbol, amount) : TradeService.sell(player, symbol, amount)));
+    }
+
+    public static void handleOrder(ServerPlayer player, Payloads.OrderRequest request) {
+        String symbol = StockConfig.normalizeSymbol(request.symbol());
+        if (symbol == null) {
+            reply(player, TradeResult.fail("Unknown symbol"));
+            return;
+        }
+        int kind = request.kind();
+        if (kind != Payloads.KIND_LIMIT && kind != Payloads.KIND_STOP && kind != Payloads.KIND_TRAILING_STOP) {
+            reply(player, TradeResult.fail("Unknown order type"));
+            return;
+        }
+        if (kind == Payloads.KIND_LIMIT ? !StockConfig.get().allowLimitOrders : !StockConfig.get().allowStopOrders) {
+            reply(player, TradeResult.fail(kind == Payloads.KIND_LIMIT ? "Limit orders are turned off on this server"
+                    : "Stop-loss orders are turned off on this server"));
+            return;
+        }
+        withFreshPrice(player, symbol, () -> reply(player, kind == Payloads.KIND_LIMIT
+                ? com.surilexa.stockmarket.trade.OrderService.place(player, symbol, request.buy(), request.amount(), request.price(),
+                        request.hours())
+                : com.surilexa.stockmarket.trade.OrderService.placeStop(player, symbol, request.amount(), request.price(),
+                        request.hours(), kind == Payloads.KIND_TRAILING_STOP)));
+    }
+
+    public static void handleCancelOrder(ServerPlayer player, Payloads.CancelOrderRequest request) {
+        reply(player, com.surilexa.stockmarket.trade.OrderService.cancel(player, request.orderId()));
+    }
+
+    private static final Map<java.util.UUID, Long> lastWatch = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** The stocks on the player's screen; their prices are refreshed first while they look. */
+    public static void handleWatch(ServerPlayer player, Payloads.WatchRequest request) {
+        if (!allow(lastWatch, player, 500)) return;
+        List<String> symbols = new ArrayList<>();
+        for (String raw : request.symbols()) {
+            String s = StockConfig.normalizeSymbol(raw);
+            if (s != null && !symbols.contains(s)) symbols.add(s);
+        }
+        String selected = request.selected().isEmpty() ? null : StockConfig.normalizeSymbol(request.selected());
+        PriceService.getIfRunning().ifPresent(prices -> prices.focus(player.getUUID(), selected, symbols));
+    }
+
+    /** Runs {@code action} on the server thread once the symbol's price is at most a minute old (or can't be refreshed). */
+    private static void withFreshPrice(ServerPlayer player, String symbol, Runnable action) {
+        java.util.Optional<PriceService> prices = PriceService.getIfRunning();
+        if (prices.isEmpty()) {
+            action.run();
+            return;
+        }
+        prices.get().fresh(symbol, TRADE_PRICE_MAX_AGE_MS).whenComplete((quote, error) ->
+                player.level().getServer().execute(() -> {
+                    if (!player.hasDisconnected()) action.run();
+                }));
     }
 
     public static void handleExchange(ServerPlayer player, Payloads.ExchangeRequest request) {
@@ -235,7 +396,7 @@ public final class MarketSync {
         Map<String, Quote> quotes = PriceService.getIfRunning().map(PriceService::snapshot).orElse(Map.of());
         for (com.surilexa.stockmarket.market.search.SymbolSearch.Group g :
                 com.surilexa.stockmarket.market.search.SymbolSearch.search(
-                        com.surilexa.stockmarket.market.search.SymbolDirectory.index(), query, 5)) {
+                        com.surilexa.stockmarket.market.search.SymbolDirectory.index(), query, 10)) {
             List<Payloads.SearchMatch> matches = new ArrayList<>();
             for (com.surilexa.stockmarket.market.search.SymbolSearch.Match m : g.matches()) {
                 Quote q = quotes.get(m.info().symbol());

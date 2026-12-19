@@ -9,9 +9,6 @@ import java.util.Locale;
 
 /** A large chart for one stock, opened by clicking the small chart. Movable, resizable, with 1D/1W/1M/1Y tabs. */
 public class ChartWindow extends FloatingWindow {
-    private static final int WHITE = 0xFFFFFFFF;
-    private static final int GRAY = 0xFFA0A8B0;
-    private static final int DIM = 0xFF6A727C;
 
     final String symbol;
     private int range;
@@ -40,7 +37,7 @@ public class ChartWindow extends FloatingWindow {
         g.pose().pushMatrix();
         g.pose().translate(cx, cy);
         g.pose().scale(1.5f, 1.5f);
-        g.text(font, price > 0 ? Money.usd(price) : "...", 0, 0, WHITE, false);
+        g.text(font, price > 0 ? Money.usd(price) : "...", 0, 0, Theme.TEXT, false);
         g.pose().popMatrix();
 
         double change;
@@ -52,7 +49,7 @@ public class ChartWindow extends FloatingWindow {
             change = s.drawable() ? s.change() : 0;
             pct = s.drawable() ? s.changePercent() : 0;
         }
-        int color = change >= 0 ? ChartView.GREEN : ChartView.RED;
+        int color = change >= 0 ? Theme.GREEN : Theme.RED;
         String changeText = ChartView.arrow(change) + " " + String.format(Locale.US, "%+.2f (%s)", change, Money.percent(pct))
                 + " " + ChartView.rangeWords(range);
         int py = cy + 15;
@@ -86,16 +83,16 @@ public class ChartWindow extends FloatingWindow {
             ChartView.draw(g, font, cx, chartY, cw, chartH, s, mouseX, mouseY, true);
         } else {
             String msg = ClientMarketData.chart(symbol, range) == null ? "Loading chart..." : "No chart data for this range yet";
-            g.text(font, msg, cx + (cw - font.width(msg)) / 2, chartY + chartH / 2 - 4, DIM, false);
+            g.text(font, msg, cx + (cw - font.width(msg)) / 2, chartY + chartH / 2 - 4, Theme.DIM, false);
         }
         if (!note.isEmpty()) {
-            g.text(font, font.plainSubstrByWidth(note, cw), cx, cy + ch - 9, DIM, false);
+            g.text(font, font.plainSubstrByWidth(note, cw), cx, cy + ch - 9, Theme.DIM, false);
         }
     }
 
     private static void stat(GuiGraphicsExtractor g, Font font, int x, int y, String label, double value) {
-        g.text(font, label, x, y, DIM, false);
-        g.text(font, value > 0 ? Money.usd(value) : "-", x, y + 10, GRAY, false);
+        g.text(font, label, x, y, Theme.DIM, false);
+        g.text(font, value > 0 ? Money.usd(value) : "-", x, y + 10, Theme.LABEL, false);
     }
 
     @Override

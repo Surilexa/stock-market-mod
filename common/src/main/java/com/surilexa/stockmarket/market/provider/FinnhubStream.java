@@ -71,6 +71,11 @@ public final class FinnhubStream implements WebSocket.Listener {
         scheduler.schedule(this::connect, delay, TimeUnit.SECONDS);
     }
 
+    /** The symbols currently subscribed. */
+    public Set<String> symbols() {
+        return Set.copyOf(subscribed);
+    }
+
     /** Makes the subscription set match {@code symbols}. */
     public synchronized void setSymbols(Collection<String> symbols) {
         WebSocket ws = socket;

@@ -25,9 +25,20 @@ public final class ServerHooks {
         StockConfig.load(Services.PLATFORM.getConfigDir());
         Path dir = dataDir(server);
         AccountStore.open(dir);
-        PriceService.start(dir);
+        startPrices(server);
         MarketSync.reset();
         running = true;
+    }
+
+    /** Starts price fetching, including every stock someone owns or has an order for. */
+    private static void startPrices(MinecraftServer server) {
+        PriceService.start(dataDir(server));
+        java.util.Set<String> owned = new java.util.LinkedHashSet<>();
+        AccountStore.get().all().values().forEach(a -> {
+            owned.addAll(a.positions.keySet());
+            a.orders.forEach(o -> owned.add(o.symbol));
+        });
+        PriceService.get().track(owned);
     }
 
     public static void onServerStopping(MinecraftServer server) {
@@ -47,7 +58,7 @@ public final class ServerHooks {
     /** Re-reads the config file and restarts price fetching. */
     public static void reload(MinecraftServer server) {
         StockConfig.load(Services.PLATFORM.getConfigDir());
-        PriceService.start(dataDir(server));
+        startPrices(server);
         MarketSync.reset();
     }
 }

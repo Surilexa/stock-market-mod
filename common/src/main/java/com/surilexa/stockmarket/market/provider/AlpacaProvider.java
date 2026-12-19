@@ -122,10 +122,20 @@ public final class AlpacaProvider implements MarketDataProvider {
      * Alpaca's format, for example "5Min", "1Hour" or "1Day".
      */
     public List<Bar> fetchBars(String symbol, String timeframe, Instant start) throws ProviderException {
-        List<Bar> out = new java.util.ArrayList<>();
+        return fetchBars(List.of(symbol), timeframe, start).getOrDefault(symbol, List.of());
+    }
+
+    /**
+     * Historical bars for many symbols in one go, oldest first for each. Alpaca's page limit counts
+     * bars across all the symbols, so this follows the pages. Symbols with no trades in the range
+     * are left out.
+     */
+    public Map<String, List<Bar>> fetchBars(Collection<String> symbols, String timeframe, Instant start) throws ProviderException {
+        Map<String, List<Bar>> out = new LinkedHashMap<>();
+        if (symbols.isEmpty()) return out;
         String pageToken = null;
-        for (int page = 0; page < 5; page++) {
-            String url = DATA_BASE + "/stocks/bars?symbols=" + URLEncoder.encode(symbol, StandardCharsets.UTF_8)
+        for (int page = 0; page < 10; page++) {
+            String url = DATA_BASE + "/stocks/bars?symbols=" + URLEncoder.encode(String.join(",", symbols), StandardCharsets.UTF_8)
                     + "&timeframe=" + timeframe
                     + "&start=" + URLEncoder.encode(start.toString(), StandardCharsets.UTF_8)
                     + "&limit=10000&adjustment=split&sort=asc"
@@ -135,24 +145,31 @@ public final class AlpacaProvider implements MarketDataProvider {
             if (!json.isJsonObject()) throw new ProviderException("Unexpected bars response");
             JsonObject root = json.getAsJsonObject();
             JsonObject bars = obj(root, "bars");
-            if (bars != null && bars.get(symbol) != null && bars.get(symbol).isJsonArray()) {
-                for (JsonElement e : bars.getAsJsonArray(symbol)) {
-                    if (!e.isJsonObject()) continue;
-                    JsonObject b = e.getAsJsonObject();
-                    try {
-                        long t = Instant.parse(b.get("t").getAsString()).getEpochSecond();
-                        double c = FinnhubProvider.num(b, "c");
-                        if (c > 0) out.add(new Bar(t, c));
-                    } catch (RuntimeException ignored) {
-                        // skip a malformed bar
-                    }
-                }
-            }
+            if (bars != null) parseBars(bars, out);
             JsonElement next = root.get("next_page_token");
             if (next == null || next.isJsonNull() || next.getAsString().isEmpty()) break;
             pageToken = next.getAsString();
         }
         return out;
+    }
+
+    /** Adds the bars in a response's {@code "bars"} object (symbol to list of bars) to {@code out}. */
+    static void parseBars(JsonObject bars, Map<String, List<Bar>> out) {
+        for (Map.Entry<String, JsonElement> entry : bars.entrySet()) {
+            if (!entry.getValue().isJsonArray()) continue;
+            List<Bar> list = out.computeIfAbsent(entry.getKey(), k -> new java.util.ArrayList<>());
+            for (JsonElement e : entry.getValue().getAsJsonArray()) {
+                if (!e.isJsonObject()) continue;
+                JsonObject b = e.getAsJsonObject();
+                try {
+                    long t = Instant.parse(b.get("t").getAsString()).getEpochSecond();
+                    double c = FinnhubProvider.num(b, "c");
+                    if (c > 0) list.add(new Bar(t, c));
+                } catch (RuntimeException ignored) {
+                    // skip a malformed bar
+                }
+            }
+        }
     }
 
     private static Map<String, String> headers() {

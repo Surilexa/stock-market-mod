@@ -22,7 +22,9 @@ import java.util.Locale;
  */
 public final class SavedLists {
     public static final int MAX_LISTS = 20;
-    public static final int MAX_SYMBOLS = 20;
+    public static final int MAX_SYMBOLS = 50;
+    /** The list the star buttons add to. */
+    public static final String FAVORITES = "Favorites";
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final String FILE_NAME = "stockmarket-client.json";
 
@@ -64,6 +66,44 @@ public final class SavedLists {
         lists = next;
         save();
         return list;
+    }
+
+    public static boolean isFavorite(String symbol) {
+        StockList favorites = get(FAVORITES);
+        return favorites != null && favorites.symbols().contains(symbol.toUpperCase(Locale.ROOT));
+    }
+
+    /**
+     * Adds a stock to Favorites (making the list the first time), or takes it off if it's there.
+     * Returns a short message for the player.
+     */
+    public static String toggleFavorite(String symbol) {
+        String up = symbol.toUpperCase(Locale.ROOT);
+        StockList favorites = get(FAVORITES);
+        List<String> symbols = favorites == null ? new ArrayList<>() : new ArrayList<>(favorites.symbols());
+        if (symbols.remove(up)) {
+            replace(FAVORITES, symbols);
+            return up + " removed from \u2605 Favorites";
+        }
+        if (symbols.size() >= MAX_SYMBOLS) return "\u2605 Favorites is full (" + MAX_SYMBOLS + " stocks). Remove one first.";
+        symbols.add(up);
+        if (favorites == null) put(FAVORITES, symbols);
+        else replace(FAVORITES, symbols);
+        return up + " added to \u2605 Favorites. Find them under Browse.";
+    }
+
+    /** Changes a list's stocks without moving it in the order. */
+    private static void replace(String name, List<String> symbols) {
+        List<StockList> next = new ArrayList<>(all());
+        for (int i = 0; i < next.size(); i++) {
+            if (next.get(i).name().equals(name)) {
+                next.set(i, new StockList(name, List.copyOf(symbols)));
+                lists = next;
+                save();
+                return;
+            }
+        }
+        put(name, symbols);
     }
 
     public static void remove(String name) {

@@ -24,10 +24,19 @@ public final class Ledger {
         }
     }
 
-    /** Applies a buy to {@code account} at {@code price}. Pure bookkeeping, no game state. */
+    /**
+     * Applies a buy to {@code account} at {@code price}. Pure bookkeeping, no game state. Cash held
+     * for open limit orders can't be spent.
+     */
     public static Fill fillBuy(Account account, String symbol, TradeAmount amount, BigDecimal price, StockConfig config) {
+        return fillBuy(account, symbol, amount, price, config, account.availableCash());
+    }
+
+    /** {@link #fillBuy} with the cash it may use given: a filling limit order may use what it held. */
+    static Fill fillBuy(Account account, String symbol, TradeAmount amount, BigDecimal price, StockConfig config,
+                        BigDecimal available) {
         BigDecimal fee = config.commissionPerTrade;
-        BigDecimal spendable = account.cash.subtract(fee);
+        BigDecimal spendable = available.subtract(fee);
         BigDecimal shares = switch (amount.kind()) {
             case SHARES -> amount.value();
             case DOLLARS -> amount.value().min(spendable).max(BigDecimal.ZERO).divide(price, Money.SHARE_SCALE, RoundingMode.DOWN);
@@ -46,9 +55,11 @@ public final class Ledger {
         // Round cost up so fractional trades can't be used to mint pennies.
         BigDecimal cost = Money.cash(shares.multiply(price), RoundingMode.CEILING);
         BigDecimal total = cost.add(fee);
-        if (total.compareTo(account.cash) > 0) {
+        if (total.compareTo(available) > 0) {
+            BigDecimal held = account.heldCash();
             return Fill.fail("Not enough cash: " + Money.shares(shares) + " " + symbol + " costs " + Money.usd(total)
-                    + ", you have " + Money.usd(account.cash));
+                    + ", you have " + Money.usd(available)
+                    + (held.signum() > 0 ? " free (" + Money.usd(held) + " is held for your limit orders)" : ""));
         }
         account.cash = account.cash.subtract(total);
         Account.Position pos = account.positions.computeIfAbsent(symbol, k -> new Account.Position());
@@ -58,16 +69,29 @@ public final class Ledger {
                 + " for " + Money.usd(total) + feeNote(fee) + ". Cash: " + Money.usd(account.cash)), shares, total);
     }
 
-    /** Applies a sell to {@code account} at {@code price}. Pure bookkeeping, no game state. */
+    /**
+     * Applies a sell to {@code account} at {@code price}. Pure bookkeeping, no game state. Shares
+     * held for open limit sell orders and stops can't be sold.
+     */
     public static Fill fillSell(Account account, String symbol, TradeAmount amount, BigDecimal price, StockConfig config) {
+        return fillSell(account, symbol, amount, price, config, account.availableShares(symbol));
+    }
+
+    /** {@link #fillSell} with the shares it may sell given: a filling order (limit or stop) may sell what it held. */
+    static Fill fillSell(Account account, String symbol, TradeAmount amount, BigDecimal price, StockConfig config,
+                         BigDecimal free) {
         Account.Position pos = account.positions.get(symbol);
         if (pos == null || pos.shares.signum() <= 0) {
             return Fill.fail("You don't own any " + symbol);
         }
+        free = free.min(pos.shares);
+        if (free.signum() <= 0) {
+            return Fill.fail("Your " + symbol + " shares are held by open orders (stops or limit sells). Cancel one to sell them now");
+        }
         BigDecimal shares = switch (amount.kind()) {
             case SHARES -> amount.value();
             case DOLLARS -> amount.value().divide(price, Money.SHARE_SCALE, RoundingMode.UP);
-            case ALL -> pos.shares;
+            case ALL -> free;
         };
         if (amount.kind() != TradeAmount.Kind.ALL) {
             BigDecimal rounded = roundShares(shares, config);
@@ -78,7 +102,7 @@ public final class Ledger {
             shares = amount.kind() == TradeAmount.Kind.DOLLARS && !config.allowFractionalShares
                     ? shares.setScale(0, RoundingMode.UP) : rounded;
         }
-        shares = shares.min(pos.shares);
+        shares = shares.min(free);
         if (shares.signum() <= 0) {
             return Fill.fail("That's less than one share of " + symbol);
         }

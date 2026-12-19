@@ -31,7 +31,6 @@ import net.minecraft.server.level.ServerPlayer;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -49,6 +48,21 @@ public final class StockCommands {
     };
     private static final SuggestionProvider<CommandSourceStack> AMOUNTS = (ctx, builder) ->
             SharedSuggestionProvider.suggest(List.of("1", "10", "$100", "$1000", "all"), builder);
+    private static final SuggestionProvider<CommandSourceStack> SECTORS = (ctx, builder) ->
+            SharedSuggestionProvider.suggest(com.surilexa.stockmarket.market.Catalog.sectors().stream()
+                    .map(s -> s.name().toLowerCase(java.util.Locale.ROOT)).toList(), builder);
+    private static final SuggestionProvider<CommandSourceStack> LIMIT_DETAILS = (ctx, builder) ->
+            SharedSuggestionProvider.suggest(List.of("$500 at 150", "10 at 150", "$500 at 150 for 72h", "all at 200 for 24h"), builder);
+    private static final SuggestionProvider<CommandSourceStack> STOP_DETAILS = (ctx, builder) ->
+            SharedSuggestionProvider.suggest(List.of("all at 150", "10 at 150", "all at 150 for day", "10 at 150 for 72h"), builder);
+    private static final SuggestionProvider<CommandSourceStack> TRAIL_DETAILS = (ctx, builder) ->
+            SharedSuggestionProvider.suggest(List.of("all 10%", "10 5%", "all 10% for day"), builder);
+    private static final SuggestionProvider<CommandSourceStack> ORDER_IDS = (ctx, builder) -> {
+        ServerPlayer player = ctx.getSource().getPlayer();
+        List<String> ids = new ArrayList<>(List.of("all"));
+        if (player != null) TradeService.account(player).orders.forEach(o -> ids.add(String.valueOf(o.id)));
+        return SharedSuggestionProvider.suggest(ids, builder);
+    };
 
     private StockCommands() {}
 
@@ -62,7 +76,9 @@ public final class StockCommands {
                 .then(Commands.literal("search")
                         .then(Commands.argument("query", StringArgumentType.greedyString())
                                 .executes(ctx -> search(ctx, StringArgumentType.getString(ctx, "query")))))
-                .then(Commands.literal("list").executes(StockCommands::list))
+                .then(Commands.literal("list").executes(StockCommands::list)
+                        .then(Commands.argument("sector", StringArgumentType.word()).suggests(SECTORS)
+                                .executes(ctx -> listSector(ctx, StringArgumentType.getString(ctx, "sector")))))
                 .then(Commands.literal("market").executes(StockCommands::market))
                 .then(Commands.literal("buy")
                         .then(Commands.argument("symbol", StringArgumentType.word()).suggests(SYMBOLS)
@@ -72,6 +88,27 @@ public final class StockCommands {
                         .then(Commands.argument("symbol", StringArgumentType.word()).suggests(OWNED)
                                 .then(Commands.argument("amount", StringArgumentType.greedyString()).suggests(AMOUNTS)
                                         .executes(ctx -> trade(ctx, false)))))
+                .then(Commands.literal("limit")
+                        .then(Commands.literal("buy")
+                                .then(Commands.argument("symbol", StringArgumentType.word()).suggests(SYMBOLS)
+                                        .then(Commands.argument("details", StringArgumentType.greedyString()).suggests(LIMIT_DETAILS)
+                                                .executes(ctx -> limit(ctx, true)))))
+                        .then(Commands.literal("sell")
+                                .then(Commands.argument("symbol", StringArgumentType.word()).suggests(OWNED)
+                                        .then(Commands.argument("details", StringArgumentType.greedyString()).suggests(LIMIT_DETAILS)
+                                                .executes(ctx -> limit(ctx, false))))))
+                .then(Commands.literal("stop")
+                        .then(Commands.argument("symbol", StringArgumentType.word()).suggests(OWNED)
+                                .then(Commands.argument("details", StringArgumentType.greedyString()).suggests(STOP_DETAILS)
+                                        .executes(ctx -> stop(ctx, false)))))
+                .then(Commands.literal("trail")
+                        .then(Commands.argument("symbol", StringArgumentType.word()).suggests(OWNED)
+                                .then(Commands.argument("details", StringArgumentType.greedyString()).suggests(TRAIL_DETAILS)
+                                        .executes(ctx -> stop(ctx, true)))))
+                .then(Commands.literal("orders").executes(StockCommands::orders))
+                .then(Commands.literal("cancel")
+                        .then(Commands.argument("order", StringArgumentType.word()).suggests(ORDER_IDS)
+                                .executes(StockCommands::cancel)))
                 .then(Commands.literal("portfolio")
                         .executes(ctx -> portfolio(ctx.getSource(), ctx.getSource().getPlayerOrException()))
                         .then(Commands.argument("player", EntityArgument.player())
@@ -133,7 +170,7 @@ public final class StockCommands {
                                     String symbol = symbol(ctx);
                                     boolean added = PriceService.get().addToWatchlist(symbol);
                                     ctx.getSource().sendSuccess(() -> Component.literal(added ? "Now tracking " + symbol
-                                            : symbol + " is already tracked, or the list is full (" + StockConfig.MAX_TICKERS + ")"), true);
+                                            : symbol + " is already tracked, or the board is full (" + StockConfig.MAX_TRACKED + ")"), true);
                                     return added ? 1 : 0;
                                 })))
                         .then(Commands.literal("remove")
@@ -181,10 +218,24 @@ public final class StockCommands {
         CommandSourceStack s = ctx.getSource();
         s.sendSystemMessage(header("Stock Market"));
         line(s, "/stock quote <symbol>", "price of one stock");
-        line(s, "/stock search <names>", "find stocks by company name, e.g. nvidia apple");
-        line(s, "/stock list", "all tracked stocks");
+        line(s, "/stock search <name>", "find a stock by company name or ticker, e.g. bank of america");
+        line(s, "/stock list [sector]", "featured stocks, or a sector like chips or games");
         line(s, "/stock buy <symbol> <amount>", "amount: shares (10), dollars ($500) or all");
         line(s, "/stock sell <symbol> <amount>", "same amounts as buy");
+        if (StockConfig.get().allowLimitOrders) {
+            line(s, "/stock limit buy|sell <symbol> <amount> at <price> [for <hours>h]",
+                    "fills at your price or better, e.g. $500 at 150 for 72h. Without \"for\" it lasts until today's close");
+        }
+        if (StockConfig.get().allowStopOrders) {
+            line(s, "/stock stop <symbol> <shares|all> at <price> [for <hours>h|day]",
+                    "stop-loss: sells if the price falls to your stop, e.g. all at 150. Without \"for\" it lasts until you cancel it");
+            line(s, "/stock trail <symbol> <shares|all> <percent> [for <hours>h|day]",
+                    "trailing stop: sells if the price falls that far from its high, e.g. all 10%");
+        }
+        if (StockConfig.get().allowLimitOrders || StockConfig.get().allowStopOrders) {
+            line(s, "/stock orders", "your open orders and stops");
+            line(s, "/stock cancel <number|all>", "cancel orders and stops");
+        }
         line(s, "/stock portfolio", "your holdings and profit");
         line(s, "/stock top", "richest traders");
         if (StockConfig.get().emeraldExchange.enabled) {
@@ -247,11 +298,12 @@ public final class StockCommands {
         Optional<PriceService> service = PriceService.getIfRunning();
         if (service.isEmpty()) return 0;
         Map<String, Quote> quotes = service.get().snapshot();
-        source.sendSystemMessage(header("Tracked stocks").append(marketTag(service.get().status())));
+        source.sendSystemMessage(header("Featured stocks").append(marketTag(service.get().status())));
         int shown = 0;
-        for (String symbol : service.get().watchlist()) {
+        List<String> featured = StockConfig.get().tickers.isEmpty() ? service.get().watchlist() : StockConfig.get().tickers;
+        for (String symbol : featured) {
             Quote q = quotes.get(symbol);
-            if (q != null) {
+            if (q != null && shown < 20) {
                 source.sendSystemMessage(formatQuote(q));
                 shown++;
             }
@@ -260,6 +312,35 @@ public final class StockCommands {
             String err = service.get().lastError();
             source.sendSystemMessage(Component.literal("No prices yet." + (err.isEmpty() ? "" : " " + err)).withStyle(ChatFormatting.GRAY));
         }
+        int total = service.get().watchlist().size();
+        if (total > shown) {
+            source.sendSystemMessage(Component.literal(total + " stocks in all. See a sector with /stock list <sector>: "
+                    + String.join(", ", com.surilexa.stockmarket.market.Catalog.sectors().stream()
+                    .map(c -> c.name().toLowerCase(java.util.Locale.ROOT)).toList())).withStyle(ChatFormatting.GRAY));
+        }
+        return shown;
+    }
+
+    private static int listSector(CommandContext<CommandSourceStack> ctx, String name) {
+        CommandSourceStack source = ctx.getSource();
+        Optional<com.surilexa.stockmarket.market.Catalog.Sector> sector = com.surilexa.stockmarket.market.Catalog.sector(name);
+        Optional<PriceService> service = PriceService.getIfRunning();
+        if (sector.isEmpty() || service.isEmpty()) {
+            source.sendFailure(Component.literal("No sector called \"" + name + "\". Try: " + String.join(", ",
+                    com.surilexa.stockmarket.market.Catalog.sectors().stream().map(c -> c.name().toLowerCase(java.util.Locale.ROOT)).toList())));
+            return 0;
+        }
+        Map<String, Quote> quotes = service.get().snapshot();
+        source.sendSystemMessage(header(sector.get().name()).append(Component.literal("  " + sector.get().about()).withStyle(ChatFormatting.GRAY)));
+        int shown = 0;
+        for (String symbol : sector.get().symbols()) {
+            Quote q = quotes.get(symbol);
+            if (q != null) {
+                source.sendSystemMessage(formatQuote(q));
+                shown++;
+            }
+        }
+        if (shown == 0) source.sendSystemMessage(Component.literal("No prices yet").withStyle(ChatFormatting.GRAY));
         return shown;
     }
 
@@ -298,6 +379,147 @@ public final class StockCommands {
             report(source, result);
         });
         return 1;
+    }
+
+    /** /stock limit buy AAPL $500 at 150 for 72h — "at" and "for" are optional. */
+    private static int limit(CommandContext<CommandSourceStack> ctx, boolean buy) throws CommandSyntaxException {
+        CommandSourceStack source = ctx.getSource();
+        ServerPlayer player = source.getPlayerOrException();
+        String symbol = symbol(ctx);
+        if (symbol == null) {
+            source.sendFailure(Component.literal("That isn't a valid ticker symbol"));
+            return 0;
+        }
+        LimitDetails details;
+        try {
+            details = LimitDetails.parse(StringArgumentType.getString(ctx, "details"));
+        } catch (IllegalArgumentException e) {
+            source.sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
+        UUID id = player.getUUID();
+        withQuote(source, symbol, q -> {
+            ServerPlayer p = source.getServer().getPlayerList().getPlayer(id);
+            if (p == null) return;
+            report(source, com.surilexa.stockmarket.trade.OrderService.place(p, symbol, buy, details.amount(), details.price(), details.hours()));
+        });
+        return 1;
+    }
+
+    /** /stock stop AAPL all at 150 [for 72h], /stock trail AAPL all 10% [for day]. Without "for" a stop lasts until cancelled. */
+    private static int stop(CommandContext<CommandSourceStack> ctx, boolean trailing) throws CommandSyntaxException {
+        CommandSourceStack source = ctx.getSource();
+        ServerPlayer player = source.getPlayerOrException();
+        String symbol = symbol(ctx);
+        if (symbol == null) {
+            source.sendFailure(Component.literal("That isn't a valid ticker symbol"));
+            return 0;
+        }
+        LimitDetails details;
+        try {
+            details = LimitDetails.parse(StringArgumentType.getString(ctx, "details"),
+                    com.surilexa.stockmarket.trade.OrderService.UNTIL_CANCELLED, trailing
+                            ? "Use: /stock trail AAPL <shares|all> <percent> [for <hours>h|day], e.g. all 10%"
+                            : "Use: /stock stop AAPL <shares|all> at <price> [for <hours>h|day], e.g. all at 150");
+        } catch (IllegalArgumentException e) {
+            source.sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
+        UUID id = player.getUUID();
+        withQuote(source, symbol, q -> {
+            ServerPlayer p = source.getServer().getPlayerList().getPlayer(id);
+            if (p == null) return;
+            report(source, com.surilexa.stockmarket.trade.OrderService.placeStop(p, symbol, details.amount(), details.price(),
+                    details.hours(), trailing));
+        });
+        return 1;
+    }
+
+    /** The words after the symbol in /stock limit, stop and trail: an amount, a price (or percent), and how long. */
+    record LimitDetails(String amount, String price, int hours) {
+        static LimitDetails parse(String text) {
+            return parse(text, com.surilexa.stockmarket.trade.OrderService.DAY,
+                    "Use: /stock limit buy AAPL <amount> at <price> [for <hours>h], e.g. $500 at 150 for 72h");
+        }
+
+        /** @param hours how long it lasts when no "for" is given */
+        static LimitDetails parse(String text, int hours, String usage) {
+            List<String> words = new ArrayList<>(List.of(text.trim().toLowerCase(java.util.Locale.ROOT).split("\\s+")));
+            words.removeIf(w -> w.equals("at") || w.equals("for") || w.equals("@") || w.isEmpty());
+            if (words.size() < 2 || words.size() > 3) {
+                throw new IllegalArgumentException(usage);
+            }
+            String price = words.get(1).replace("$", "").replace("%", "");
+            if (words.size() == 3) {
+                String d = words.get(2);
+                if (d.equals("day") || d.equals("today")) {
+                    hours = com.surilexa.stockmarket.trade.OrderService.DAY;
+                } else {
+                    try {
+                        if (d.endsWith("d")) hours = Integer.parseInt(d.substring(0, d.length() - 1)) * 24;
+                        else hours = Integer.parseInt(d.endsWith("h") ? d.substring(0, d.length() - 1) : d);
+                    } catch (NumberFormatException e) {
+                        throw new IllegalArgumentException("How long should it last? Use day, or hours like 24h or 72h");
+                    }
+                    if (hours < 1) throw new IllegalArgumentException("Use at least 1 hour, or day");
+                }
+            }
+            return new LimitDetails(words.get(0), price, hours);
+        }
+    }
+
+    private static int orders(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        CommandSourceStack source = ctx.getSource();
+        Account account = TradeService.account(source.getPlayerOrException());
+        source.sendSystemMessage(header("Your orders"));
+        if (account.orders.isEmpty()) {
+            source.sendSystemMessage(Component.literal("No open orders. Try /stock limit buy AAPL $500 at 150, or /stock stop AAPL all at 150")
+                    .withStyle(ChatFormatting.GRAY));
+            return 0;
+        }
+        long now = System.currentTimeMillis();
+        for (Account.Order o : account.orders) {
+            String noun = com.surilexa.stockmarket.trade.StopOrders.noun(o);
+            String label = o.isStop() ? com.surilexa.stockmarket.trade.StopOrders.capitalized(noun) + ": " : "";
+            String ends = o.expiresAt == com.surilexa.stockmarket.trade.StopOrders.NO_END ? "  until you cancel it "
+                    : "  ends in " + timeLeft(o.expiresAt - now) + " ";
+            MutableComponent row = Component.literal("#" + o.id + " ").withStyle(ChatFormatting.GOLD)
+                    .append(Component.literal(label + com.surilexa.stockmarket.trade.LimitOrders.describe(o))
+                            .withStyle(o.isStop() ? ChatFormatting.LIGHT_PURPLE : o.buy ? ChatFormatting.GREEN : ChatFormatting.RED))
+                    .append(Component.literal(ends).withStyle(ChatFormatting.GRAY))
+                    .append(Component.literal("[cancel]").withStyle(st -> st.withColor(ChatFormatting.YELLOW)
+                            .withClickEvent(new net.minecraft.network.chat.ClickEvent.RunCommand("/stock cancel " + o.id))
+                            .withHoverEvent(new net.minecraft.network.chat.HoverEvent.ShowText(Component.literal("Cancel " + noun + " #" + o.id)))));
+            source.sendSystemMessage(row);
+        }
+        line(source, "Cash held for orders", Money.usd(account.heldCash()));
+        return account.orders.size();
+    }
+
+    private static int cancel(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        String raw = StringArgumentType.getString(ctx, "order").replace("#", "");
+        int id;
+        if (raw.equalsIgnoreCase("all")) {
+            id = -1;
+        } else {
+            try {
+                id = Integer.parseInt(raw);
+            } catch (NumberFormatException e) {
+                ctx.getSource().sendFailure(Component.literal("Use an order number from /stock orders, or all"));
+                return 0;
+            }
+        }
+        TradeResult result = com.surilexa.stockmarket.trade.OrderService.cancel(ctx.getSource().getPlayerOrException(), id);
+        report(ctx.getSource(), result);
+        return result.success() ? 1 : 0;
+    }
+
+    /** "3h 20m", "2d 4h". */
+    static String timeLeft(long ms) {
+        long mins = Math.max(0, ms / 60_000);
+        if (mins < 60) return mins + "m";
+        if (mins < 24 * 60) return (mins / 60) + "h " + (mins % 60) + "m";
+        return (mins / 1440) + "d " + ((mins % 1440) / 60) + "h";
     }
 
     private static int open(CommandContext<CommandSourceStack> ctx, int kind) throws CommandSyntaxException {
@@ -350,18 +572,17 @@ public final class StockCommands {
         return 1;
     }
 
+    /** The same ranking as the Computer's Leaderboard app. */
     private static int top(CommandContext<CommandSourceStack> ctx) {
-        record Row(String name, BigDecimal worth) {}
-        List<Row> rows = new ArrayList<>();
-        AccountStore.get().all().values().forEach(a -> rows.add(new Row(a.name, TradeService.netWorth(a))));
-        rows.sort(Comparator.comparing(Row::worth).reversed());
+        List<com.surilexa.stockmarket.account.Leaderboard.Ranked> rows = com.surilexa.stockmarket.account.Leaderboard.rank(
+                AccountStore.get().all(), PriceService.getIfRunning().map(PriceService::snapshot).orElse(Map.of()));
         CommandSourceStack s = ctx.getSource();
-        s.sendSystemMessage(header("Top traders"));
+        s.sendSystemMessage(header("Leaderboard"));
         for (int i = 0; i < Math.min(10, rows.size()); i++) {
-            Row r = rows.get(i);
+            com.surilexa.stockmarket.account.Leaderboard.Ranked r = rows.get(i);
             s.sendSystemMessage(Component.literal((i + 1) + ". ").withStyle(ChatFormatting.GOLD)
                     .append(Component.literal(r.name() + "  ").withStyle(ChatFormatting.WHITE))
-                    .append(Component.literal(Money.usd(r.worth())).withStyle(ChatFormatting.GREEN)));
+                    .append(Component.literal(Money.usd(r.netWorth())).withStyle(ChatFormatting.GREEN)));
         }
         return rows.size();
     }
@@ -392,16 +613,19 @@ public final class StockCommands {
             return;
         }
         Optional<Quote> cached = service.get().getQuote(symbol);
-        if (cached.isPresent()) {
+        // With hundreds of stocks on the board, some prices are a few minutes old: get a new one first.
+        if (cached.isPresent() && System.currentTimeMillis() - cached.get().fetchedAt() <= 60_000) {
             action.accept(cached.get());
             return;
         }
-        if (!service.get().watchlist().contains(symbol) && !StockConfig.get().allowUnlistedSymbols) {
-            source.sendFailure(Component.literal(symbol + " isn't traded on this server. See /stock list"));
-            return;
+        if (cached.isEmpty()) {
+            if (!service.get().watchlist().contains(symbol) && !StockConfig.get().allowUnlistedSymbols) {
+                source.sendFailure(Component.literal(symbol + " isn't traded on this server. See /stock list"));
+                return;
+            }
+            source.sendSystemMessage(Component.literal("Looking up " + symbol + "...").withStyle(ChatFormatting.GRAY));
         }
-        source.sendSystemMessage(Component.literal("Looking up " + symbol + "...").withStyle(ChatFormatting.GRAY));
-        service.get().lookup(symbol).whenComplete((quote, error) -> source.getServer().execute(() -> {
+        service.get().fresh(symbol, 60_000).whenComplete((quote, error) -> source.getServer().execute(() -> {
             if (error != null || quote.isEmpty()) {
                 String why = service.get().lastError();
                 source.sendFailure(Component.literal("No price found for " + symbol + (why.isEmpty() ? "" : " (" + why + ")")));

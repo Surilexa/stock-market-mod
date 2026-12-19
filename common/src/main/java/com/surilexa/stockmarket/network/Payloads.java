@@ -14,6 +14,9 @@ import java.util.List;
  * re-checks everything in client-to-server requests before acting on them.
  */
 public final class Payloads {
+    /** Order kinds in {@link OrderRequest} and {@link OrderEntry}. */
+    public static final int KIND_LIMIT = 0, KIND_STOP = 1, KIND_TRAILING_STOP = 2;
+
     private Payloads() {}
 
     private static <T extends CustomPacketPayload> CustomPacketPayload.Type<T> id(String path) {
@@ -50,6 +53,9 @@ public final class Payloads {
         }
     }
 
+    /** Most rows one snapshot carries. */
+    public static final int MAX_QUOTES = 500;
+
     /** All tracked prices plus market status. Sent periodically while prices change. */
     public record MarketSnapshot(boolean marketOpen, boolean tradingAllowed, String session, String provider,
                                  boolean live, String error, List<QuoteEntry> quotes) implements CustomPacketPayload {
@@ -64,8 +70,9 @@ public final class Payloads {
             boolean live = buf.readBoolean();
             String error = buf.readUtf(256);
             int n = buf.readVarInt();
-            List<QuoteEntry> quotes = new ArrayList<>(Math.min(n, 256));
-            for (int i = 0; i < n && i < 256; i++) quotes.add(QuoteEntry.read(buf));
+            if (n > MAX_QUOTES) throw new IllegalArgumentException("Too many quotes: " + n);
+            List<QuoteEntry> quotes = new ArrayList<>(n);
+            for (int i = 0; i < n; i++) quotes.add(QuoteEntry.read(buf));
             return new MarketSnapshot(open, allowed, session, provider, live, error, quotes);
         }
 
@@ -76,8 +83,9 @@ public final class Payloads {
             buf.writeUtf(provider, 64);
             buf.writeBoolean(live);
             buf.writeUtf(error.length() > 256 ? error.substring(0, 256) : error, 256);
-            buf.writeVarInt(quotes.size());
-            quotes.forEach(q -> q.write(buf));
+            int n = Math.min(quotes.size(), MAX_QUOTES);
+            buf.writeVarInt(n);
+            for (int i = 0; i < n; i++) quotes.get(i).write(buf);
         }
 
         @Override
@@ -111,10 +119,76 @@ public final class Payloads {
         }
     }
 
-    /** The receiving player's own cash and positions. Amounts are decimal strings so no precision is lost. */
+    /**
+     * One open order: a limit order, a stop-loss or a trailing stop. {@code startsAt} is after
+     * {@code placedAt} for an order placed while the market was closed.
+     *
+     * @param amount    shares ("10") or dollars ("$500"); stops always use shares
+     * @param limit     a limit order's price per share, buy at or below / sell at or above
+     * @param expiresAt when it ends, or {@link Long#MAX_VALUE} for a stop that lasts until cancelled
+     * @param held      cash (buys) or shares (sells and stops) set aside for it
+     * @param kind      {@link #KIND_LIMIT}, {@link #KIND_STOP} or {@link #KIND_TRAILING_STOP}
+     * @param stop      a stop's price: it sells once the price is at or under this; "" for limits
+     * @param trail     a trailing stop's distance under the high, in percent; "" otherwise
+     * @param high      the highest price a trailing stop has seen; "" otherwise
+     */
+    public record OrderEntry(int id, String symbol, boolean buy, String amount, String limit, long placedAt, long startsAt,
+                             long expiresAt, String held, int kind, String stop, String trail, String high) {
+        static OrderEntry read(FriendlyByteBuf buf) {
+            return new OrderEntry(buf.readVarInt(), buf.readUtf(16), buf.readBoolean(), buf.readUtf(32), buf.readUtf(32),
+                    buf.readLong(), buf.readLong(), buf.readLong(), buf.readUtf(32), buf.readVarInt(), buf.readUtf(32),
+                    buf.readUtf(32), buf.readUtf(32));
+        }
+
+        void write(FriendlyByteBuf buf) {
+            buf.writeVarInt(id);
+            buf.writeUtf(symbol, 16);
+            buf.writeBoolean(buy);
+            buf.writeUtf(amount, 32);
+            buf.writeUtf(limit, 32);
+            buf.writeLong(placedAt);
+            buf.writeLong(startsAt);
+            buf.writeLong(expiresAt);
+            buf.writeUtf(held, 32);
+            buf.writeVarInt(kind);
+            buf.writeUtf(stop, 32);
+            buf.writeUtf(trail, 32);
+            buf.writeUtf(high, 32);
+        }
+
+        /** True while the order waits for the market to open. */
+        public boolean waiting(long now) {
+            return now < startsAt;
+        }
+
+        /** A stop-loss or a trailing stop. */
+        public boolean isStop() {
+            return kind == KIND_STOP || kind == KIND_TRAILING_STOP;
+        }
+
+        public boolean trailing() {
+            return kind == KIND_TRAILING_STOP;
+        }
+
+        /** True for a stop that lasts until it's cancelled. */
+        public boolean noEnd() {
+            return expiresAt == Long.MAX_VALUE;
+        }
+    }
+
+    /**
+     * The receiving player's own cash, positions and orders. Amounts are decimal strings so no
+     * precision is lost.
+     *
+     * @param stopOrders      whether players may place stops
+     * @param maxStopDays     longest a stop may stay open, in days; 0 means until it's cancelled
+     * @param maxTrailPercent widest trailing stop, in percent
+     */
     public record Portfolio(String cash, String realizedProfit, boolean exchangeEnabled, String dollarsPerEmerald,
                             int emeraldsInInventory, boolean fractional, List<Holding> holdings,
-                            List<Activity> history) implements CustomPacketPayload {
+                            List<Activity> history, boolean limitOrders, int maxOrderHours,
+                            List<OrderEntry> orders, boolean stopOrders, int maxStopDays,
+                            int maxTrailPercent) implements CustomPacketPayload {
         public static final Type<Portfolio> TYPE = id("portfolio");
         public static final StreamCodec<FriendlyByteBuf, Portfolio> CODEC = CustomPacketPayload.codec(Portfolio::write, Portfolio::read);
 
@@ -131,7 +205,17 @@ public final class Payloads {
             int h = buf.readVarInt();
             List<Activity> history = new ArrayList<>(Math.min(h, 64));
             for (int i = 0; i < h && i < 64; i++) history.add(Activity.read(buf));
-            return new Portfolio(cash, realized, exchange, rate, emeralds, fractional, holdings, history);
+            boolean limitOrders = buf.readBoolean();
+            int maxHours = buf.readVarInt();
+            int o = buf.readVarInt();
+            if (o > 200) throw new IllegalArgumentException("Too many orders: " + o);
+            List<OrderEntry> orders = new ArrayList<>(o);
+            for (int i = 0; i < o; i++) orders.add(OrderEntry.read(buf));
+            boolean stopOrders = buf.readBoolean();
+            int maxStopDays = buf.readVarInt();
+            int maxTrail = buf.readVarInt();
+            return new Portfolio(cash, realized, exchange, rate, emeralds, fractional, holdings, history, limitOrders, maxHours, orders,
+                    stopOrders, maxStopDays, maxTrail);
         }
 
         private void write(FriendlyByteBuf buf) {
@@ -145,6 +229,14 @@ public final class Payloads {
             holdings.forEach(h -> h.write(buf));
             buf.writeVarInt(history.size());
             history.forEach(a -> a.write(buf));
+            buf.writeBoolean(limitOrders);
+            buf.writeVarInt(maxOrderHours);
+            int o = Math.min(orders.size(), 200);
+            buf.writeVarInt(o);
+            for (int i = 0; i < o; i++) orders.get(i).write(buf);
+            buf.writeBoolean(stopOrders);
+            buf.writeVarInt(maxStopDays);
+            buf.writeVarInt(maxTrailPercent);
         }
 
         @Override
@@ -174,15 +266,22 @@ public final class Payloads {
         public static final Type<PriceHistory> TYPE = id("price_history");
         public static final StreamCodec<FriendlyByteBuf, PriceHistory> CODEC = CustomPacketPayload.codec(
                 (p, buf) -> {
-                    buf.writeVarInt(p.points.size());
-                    p.points.forEach((symbol, values) -> {
-                        buf.writeUtf(symbol, 16);
-                        buf.writeVarInt(values.length);
-                        for (float v : values) buf.writeFloat(v);
-                    });
+                    // Never more than the reader accepts, or the rest of the packet would be left unread.
+                    int n = Math.min(p.points.size(), MAX_QUOTES);
+                    buf.writeVarInt(n);
+                    var it = p.points.entrySet().iterator();
+                    for (int i = 0; i < n; i++) {
+                        var e = it.next();
+                        float[] values = e.getValue();
+                        int len = Math.min(values.length, 512);
+                        buf.writeUtf(e.getKey(), 16);
+                        buf.writeVarInt(len);
+                        for (int j = 0; j < len; j++) buf.writeFloat(values[j]);
+                    }
                 },
                 buf -> {
-                    int n = Math.min(buf.readVarInt(), 256);
+                    int n = buf.readVarInt();
+                    if (n < 0 || n > MAX_QUOTES) throw new IllegalArgumentException("Too many price histories");
                     java.util.Map<String, float[]> map = new java.util.HashMap<>();
                     for (int i = 0; i < n; i++) {
                         String symbol = buf.readUtf(16);
@@ -414,7 +513,7 @@ public final class Payloads {
         }
     }
 
-    /** Search by ticker or company name, for example "nvidia apple google". */
+    /** Search by ticker or company name, for example "nvidia" or "bank of america". */
     public record SearchRequest(String query) implements CustomPacketPayload {
         public static final Type<SearchRequest> TYPE = id("search_request");
         public static final StreamCodec<FriendlyByteBuf, SearchRequest> CODEC = CustomPacketPayload.codec(
@@ -450,6 +549,167 @@ public final class Payloads {
 
         @Override
         public Type<NewsRequest> type() {
+            return TYPE;
+        }
+    }
+
+    /**
+     * Place an order. {@code amount} uses the trade syntax ("10", "$500", "all"; stops take shares or
+     * "all"). {@code hours} is how long it stays open: 0 means until today's close, and -1 (stops
+     * only) until it's cancelled.
+     *
+     * @param kind  {@link #KIND_LIMIT}, {@link #KIND_STOP} or {@link #KIND_TRAILING_STOP}; stops always sell
+     * @param price a limit order's price per share, a stop's stop price, or a trailing stop's percent
+     */
+    public record OrderRequest(String symbol, boolean buy, String amount, String price, int hours, int kind)
+            implements CustomPacketPayload {
+        public static final Type<OrderRequest> TYPE = id("order_request");
+        public static final StreamCodec<FriendlyByteBuf, OrderRequest> CODEC = CustomPacketPayload.codec(
+                (p, buf) -> {
+                    buf.writeUtf(p.symbol, 16);
+                    buf.writeBoolean(p.buy);
+                    buf.writeUtf(p.amount, 32);
+                    buf.writeUtf(p.price, 32);
+                    buf.writeVarInt(p.hours);
+                    buf.writeVarInt(p.kind);
+                },
+                buf -> new OrderRequest(buf.readUtf(16), buf.readBoolean(), buf.readUtf(32), buf.readUtf(32), buf.readVarInt(),
+                        buf.readVarInt()));
+
+        @Override
+        public Type<OrderRequest> type() {
+            return TYPE;
+        }
+    }
+
+    /** Cancel one of your orders (limit or stop) by number, or all of them with -1. */
+    public record CancelOrderRequest(int orderId) implements CustomPacketPayload {
+        public static final Type<CancelOrderRequest> TYPE = Payloads.id("cancel_order");
+        public static final StreamCodec<FriendlyByteBuf, CancelOrderRequest> CODEC = CustomPacketPayload.codec(
+                (p, buf) -> buf.writeVarInt(p.orderId), buf -> new CancelOrderRequest(buf.readVarInt()));
+
+        @Override
+        public Type<CancelOrderRequest> type() {
+            return TYPE;
+        }
+    }
+
+    /**
+     * The stocks on a player's screen, so the server refreshes those first. {@code selected} is the
+     * stock open in the ticket (refreshed every few seconds), or "" when none is.
+     */
+    public record WatchRequest(String selected, List<String> symbols) implements CustomPacketPayload {
+        public static final int MAX = 24;
+        public static final Type<WatchRequest> TYPE = id("watch_request");
+        public static final StreamCodec<FriendlyByteBuf, WatchRequest> CODEC = CustomPacketPayload.codec(
+                (p, buf) -> {
+                    buf.writeUtf(p.selected, 16);
+                    int n = Math.min(p.symbols.size(), MAX);
+                    buf.writeVarInt(n);
+                    for (int i = 0; i < n; i++) buf.writeUtf(p.symbols.get(i), 16);
+                },
+                buf -> {
+                    String selected = buf.readUtf(16);
+                    int n = buf.readVarInt();
+                    if (n < 0 || n > MAX) throw new IllegalArgumentException("Too many symbols: " + n);
+                    List<String> symbols = new ArrayList<>(n);
+                    for (int i = 0; i < n; i++) symbols.add(buf.readUtf(16));
+                    return new WatchRequest(selected, symbols);
+                });
+
+        @Override
+        public Type<WatchRequest> type() {
+            return TYPE;
+        }
+    }
+
+    /** Asks for the server's richest players, for the Computer's Leaderboard app. */
+    public record LeaderboardRequest() implements CustomPacketPayload {
+        public static final Type<LeaderboardRequest> TYPE = id("leaderboard_request");
+        public static final LeaderboardRequest INSTANCE = new LeaderboardRequest();
+        public static final StreamCodec<FriendlyByteBuf, LeaderboardRequest> CODEC = StreamCodec.unit(INSTANCE);
+
+        @Override
+        public Type<LeaderboardRequest> type() {
+            return TYPE;
+        }
+    }
+
+    /**
+     * One row of the leaderboard. Dollar amounts are plain decimal strings. {@code you} marks the
+     * player who asked.
+     */
+    /**
+     * One row of a leaderboard. Amounts are decimal strings; {@code percent} is the profit as a
+     * percent of what the player put in, or "" when that can't be worked out.
+     */
+    public record LeaderEntry(int rank, String name, String netWorth, String profit, String percent, boolean you) {}
+
+    /**
+     * One board ({@code kind} is a {@link com.surilexa.stockmarket.account.Leaderboard.Board}
+     * ordinal): its top rows, plus the asking player's own row when they're on it but not in the top.
+     * {@code total} is how many players are on it.
+     */
+    public record Board(int kind, int total, List<LeaderEntry> entries) {}
+
+    /**
+     * Every leaderboard at once (net worth, biggest gains and losses in dollars and percent), so
+     * switching tabs is instant. {@code players} counts every player with an account.
+     */
+    public record Leaderboard(List<Board> boards, int players, long updatedAt) implements CustomPacketPayload {
+        public static final int MAX_BOARDS = 8;
+        public static final int MAX_ROWS = 30;
+        public static final Type<Leaderboard> TYPE = id("leaderboard");
+        public static final StreamCodec<FriendlyByteBuf, Leaderboard> CODEC = CustomPacketPayload.codec(
+                (p, buf) -> {
+                    int boards = Math.min(p.boards.size(), MAX_BOARDS);
+                    buf.writeVarInt(boards);
+                    for (int b = 0; b < boards; b++) {
+                        Board board = p.boards.get(b);
+                        buf.writeVarInt(board.kind());
+                        buf.writeVarInt(board.total());
+                        int n = Math.min(board.entries().size(), MAX_ROWS);
+                        buf.writeVarInt(n);
+                        for (int i = 0; i < n; i++) {
+                            LeaderEntry e = board.entries().get(i);
+                            buf.writeVarInt(e.rank());
+                            buf.writeUtf(e.name(), 32);
+                            buf.writeUtf(e.netWorth(), 32);
+                            buf.writeUtf(e.profit(), 32);
+                            buf.writeUtf(e.percent(), 32);
+                            buf.writeBoolean(e.you());
+                        }
+                    }
+                    buf.writeVarInt(p.players);
+                    buf.writeLong(p.updatedAt);
+                },
+                buf -> {
+                    int boards = buf.readVarInt();
+                    if (boards < 0 || boards > MAX_BOARDS) throw new IllegalArgumentException("Too many leaderboards: " + boards);
+                    List<Board> list = new ArrayList<>(boards);
+                    for (int b = 0; b < boards; b++) {
+                        int kind = buf.readVarInt();
+                        int total = buf.readVarInt();
+                        int n = buf.readVarInt();
+                        if (n < 0 || n > MAX_ROWS) throw new IllegalArgumentException("Too many leaderboard rows: " + n);
+                        List<LeaderEntry> entries = new ArrayList<>(n);
+                        for (int i = 0; i < n; i++) {
+                            entries.add(new LeaderEntry(buf.readVarInt(), buf.readUtf(32), buf.readUtf(32), buf.readUtf(32),
+                                    buf.readUtf(32), buf.readBoolean()));
+                        }
+                        list.add(new Board(kind, total, entries));
+                    }
+                    return new Leaderboard(list, buf.readVarInt(), buf.readLong());
+                });
+
+        /** The board of this kind, or null if the server didn't send it. */
+        public Board board(int kind) {
+            for (Board b : boards) if (b.kind() == kind) return b;
+            return null;
+        }
+
+        @Override
+        public Type<Leaderboard> type() {
             return TYPE;
         }
     }

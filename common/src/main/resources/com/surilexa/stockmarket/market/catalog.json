@@ -1,0 +1,16 @@
+[
+{"name": "Tech", "about": "Software, cloud, gadgets and the internet", "symbols": ["AAPL", "MSFT", "GOOGL", "META", "AMZN", "ORCL", "CRM", "ADBE", "IBM", "CSCO", "NOW", "INTU", "ADSK", "ACN", "DELL", "HPQ", "HPE", "PLTR", "SNOW", "NET", "CRWD", "PANW", "FTNT", "ZS", "DDOG", "MDB", "TEAM", "WDAY", "APP", "TTD", "ZM", "DOCU", "OKTA", "TWLO", "CRWV"]},
+{"name": "Chips", "about": "Companies that design and make computer chips", "symbols": ["NVDA", "AMD", "INTC", "AVGO", "TSM", "QCOM", "MU", "TXN", "AMAT", "LRCX", "KLAC", "ASML", "ARM", "MRVL", "ADI", "NXPI", "ON", "MCHP", "SMCI", "GFS", "SNPS", "CDNS"]},
+{"name": "Games", "about": "Video games, toys and fun (Microsoft owns Minecraft)", "symbols": ["MSFT", "RBLX", "EA", "TTWO", "NTDOY", "SONY", "U", "NTES", "GME", "MAT", "HAS", "DKNG", "LOGI"]},
+{"name": "Media", "about": "TV, movies, music, phone plans and social apps", "symbols": ["NFLX", "DIS", "SPOT", "CMCSA", "T", "VZ", "TMUS", "WBD", "PSKY", "ROKU", "SIRI", "SNAP", "PINS", "RDDT", "LYV", "AMC"]},
+{"name": "Shopping", "about": "Stores, online shopping and the brands they sell", "symbols": ["AMZN", "WMT", "COST", "TGT", "HD", "LOW", "BBY", "EBAY", "ETSY", "W", "CHWY", "BABA", "PDD", "JD", "MELI", "SE", "SHOP", "NKE", "LULU", "ROST", "TJX", "DG", "DLTR", "KR", "ULTA", "ONON", "PG", "CL"]},
+{"name": "Food", "about": "Restaurants, snacks, drinks and delivery", "symbols": ["KO", "PEP", "MCD", "SBUX", "CMG", "DPZ", "YUM", "WEN", "DASH", "KHC", "HSY", "MDLZ", "GIS", "KDP", "MNST", "CELH", "TSN", "CAVA", "MO", "PM", "BUD", "STZ"]},
+{"name": "Finance", "about": "Banks, cards, payments and investing", "symbols": ["JPM", "BAC", "WFC", "C", "GS", "MS", "SCHW", "BLK", "AXP", "V", "MA", "PYPL", "XYZ", "COF", "SOFI", "AFRM", "BRK.B", "SPGI", "CME"]},
+{"name": "Crypto", "about": "Bitcoin and crypto companies and funds", "symbols": ["COIN", "HOOD", "MSTR", "IBIT", "ETHA", "MARA", "RIOT", "CRCL"]},
+{"name": "Health", "about": "Medicine, hospitals and health insurance", "symbols": ["LLY", "UNH", "JNJ", "ABBV", "MRK", "PFE", "ABT", "TMO", "ISRG", "AMGN", "GILD", "BMY", "CVS", "MRNA", "NVO", "AZN", "REGN", "VRTX", "MDT", "SYK", "HCA", "HIMS"]},
+{"name": "Energy", "about": "Oil, gas, power and solar", "symbols": ["XOM", "CVX", "COP", "OXY", "SHEL", "BP", "SLB", "EOG", "PSX", "MPC", "KMI", "NEE", "DUK", "SO", "CEG", "VST", "FSLR", "ENPH"]},
+{"name": "Industry", "about": "Planes, defense, machines, trains and shipping", "symbols": ["GE", "GEV", "CAT", "DE", "MMM", "BA", "LMT", "RTX", "NOC", "GD", "HON", "UPS", "FDX", "UNP", "CSX", "WM", "ETN"]},
+{"name": "Cars", "about": "Car makers and electric vehicles", "symbols": ["TSLA", "F", "GM", "RIVN", "LCID", "NIO", "TM", "HMC", "STLA", "RACE", "CVNA"]},
+{"name": "Travel", "about": "Airlines, hotels, cruises and rides", "symbols": ["UBER", "LYFT", "ABNB", "BKNG", "EXPE", "MAR", "HLT", "DAL", "AAL", "UAL", "LUV", "ALK", "JBLU", "CCL", "RCL", "NCLH"]},
+{"name": "Funds", "about": "ETFs: one share holds many stocks, gold or bonds", "symbols": ["SPY", "VOO", "QQQ", "DIA", "IWM", "VTI", "VT", "VXUS", "SCHD", "VGT", "XLK", "XLF", "XLE", "XLV", "SMH", "SOXX", "ARKK", "GLD", "SLV", "TLT"]}
+]

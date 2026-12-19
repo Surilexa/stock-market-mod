@@ -20,7 +20,7 @@ public final class ClientMarketData {
     private static final Map<String, Payloads.ChartData> charts = new HashMap<>();
     private static final Map<String, Long> chartReceivedAt = new HashMap<>();
     private static final Map<String, Long> chartRequestedAt = new HashMap<>();
-    private static final long[] CHART_REFRESH_MS = {60_000, 300_000, 900_000, 3_600_000};
+    private static final long[] CHART_REFRESH_MS = {30_000, 300_000, 900_000, 3_600_000};
 
     private ClientMarketData() {}
 
@@ -29,6 +29,31 @@ public final class ClientMarketData {
         Map<String, Payloads.QuoteEntry> map = new HashMap<>();
         s.quotes().forEach(q -> map.put(q.symbol(), q));
         bySymbol = map;
+    }
+
+    private static Payloads.Leaderboard leaderboard;
+    private static long leaderboardRequestedAt;
+
+    public static void onLeaderboard(Payloads.Leaderboard l) {
+        leaderboard = l;
+    }
+
+    /** Makes the next {@link #leaderboard()} call ask the server right away. */
+    public static void requestLeaderboard() {
+        leaderboardRequestedAt = 0;
+    }
+
+    /**
+     * The latest leaderboard, or null until it arrives. Asks the server for a new one every 10
+     * seconds while something keeps calling this (the Leaderboard app does, every frame).
+     */
+    public static Payloads.Leaderboard leaderboard() {
+        long now = System.currentTimeMillis();
+        if (now - leaderboardRequestedAt > 10_000) {
+            leaderboardRequestedAt = now;
+            com.surilexa.stockmarket.platform.Services.NETWORK.sendToServer(Payloads.LeaderboardRequest.INSTANCE);
+        }
+        return leaderboard;
     }
 
     public static void onHistory(Payloads.PriceHistory h) {
@@ -78,7 +103,10 @@ public final class ClientMarketData {
         long now = System.currentTimeMillis();
         Long received = newsReceivedAt.get(symbol);
         Long requested = newsRequestedAt.get(symbol);
-        if ((received == null || now - received > 300_000) && (requested == null || now - requested > 10_000)) {
+        // The server answers one news request a second per player, so a request sent right after
+        // another can go unanswered: ask again soon while nothing has arrived yet.
+        long retry = received == null ? 1_500 : 10_000;
+        if ((received == null || now - received > 300_000) && (requested == null || now - requested > retry)) {
             newsRequestedAt.put(symbol, now);
             com.surilexa.stockmarket.platform.Services.NETWORK.sendToServer(new Payloads.NewsRequest(symbol));
         }
@@ -124,6 +152,8 @@ public final class ClientMarketData {
         portfolio = null;
         bySymbol = Map.of();
         history = Map.of();
+        leaderboard = null;
+        leaderboardRequestedAt = 0;
         charts.clear();
         chartReceivedAt.clear();
         chartRequestedAt.clear();

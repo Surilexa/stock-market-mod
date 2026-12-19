@@ -38,6 +38,7 @@ public class StockMarketFabric implements ModInitializer {
         PayloadTypeRegistry.clientboundPlay().register(Payloads.SearchResults.TYPE, Payloads.SearchResults.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Payloads.ChartData.TYPE, Payloads.ChartData.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Payloads.NewsData.TYPE, Payloads.NewsData.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(Payloads.Leaderboard.TYPE, Payloads.Leaderboard.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Payloads.NewsRequest.TYPE, Payloads.NewsRequest.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Payloads.SearchRequest.TYPE, Payloads.SearchRequest.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Payloads.ChartRequest.TYPE, Payloads.ChartRequest.CODEC);
@@ -45,6 +46,10 @@ public class StockMarketFabric implements ModInitializer {
         PayloadTypeRegistry.serverboundPlay().register(Payloads.TradeRequest.TYPE, Payloads.TradeRequest.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Payloads.ExchangeRequest.TYPE, Payloads.ExchangeRequest.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Payloads.SyncRequest.TYPE, Payloads.SyncRequest.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(Payloads.OrderRequest.TYPE, Payloads.OrderRequest.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(Payloads.CancelOrderRequest.TYPE, Payloads.CancelOrderRequest.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(Payloads.WatchRequest.TYPE, Payloads.WatchRequest.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(Payloads.LeaderboardRequest.TYPE, Payloads.LeaderboardRequest.CODEC);
 
         // Fabric runs play payload handlers on the server thread.
         ServerPlayNetworking.registerGlobalReceiver(Payloads.TradeRequest.TYPE, (p, ctx) -> MarketSync.handleTrade(ctx.player(), p));
@@ -54,6 +59,10 @@ public class StockMarketFabric implements ModInitializer {
         ServerPlayNetworking.registerGlobalReceiver(Payloads.ChartRequest.TYPE, (p, ctx) -> MarketSync.handleChart(ctx.player(), p));
         ServerPlayNetworking.registerGlobalReceiver(Payloads.NewsRequest.TYPE, (p, ctx) -> MarketSync.handleNews(ctx.player(), p));
         ServerPlayNetworking.registerGlobalReceiver(Payloads.SyncRequest.TYPE, (p, ctx) -> MarketSync.handleSyncRequest(ctx.player()));
+        ServerPlayNetworking.registerGlobalReceiver(Payloads.OrderRequest.TYPE, (p, ctx) -> MarketSync.handleOrder(ctx.player(), p));
+        ServerPlayNetworking.registerGlobalReceiver(Payloads.CancelOrderRequest.TYPE, (p, ctx) -> MarketSync.handleCancelOrder(ctx.player(), p));
+        ServerPlayNetworking.registerGlobalReceiver(Payloads.WatchRequest.TYPE, (p, ctx) -> MarketSync.handleWatch(ctx.player(), p));
+        ServerPlayNetworking.registerGlobalReceiver(Payloads.LeaderboardRequest.TYPE, (p, ctx) -> MarketSync.handleLeaderboard(ctx.player()));
 
         CommandRegistrationCallback.EVENT.register((dispatcher, context, selection) -> StockCommands.register(dispatcher));
         ServerLifecycleEvents.SERVER_STARTING.register(ServerHooks::onServerStarting);

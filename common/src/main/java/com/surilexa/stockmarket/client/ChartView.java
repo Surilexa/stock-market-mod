@@ -17,12 +17,6 @@ import java.util.Locale;
  * started and red when below, a dashed line at the starting price, and a hover readout.
  */
 public final class ChartView {
-    static final int GREEN = 0xFF55DD77;
-    static final int RED = 0xFFFF5566;
-    static final int GRID = 0x22FFFFFF;
-    static final int DASH = 0xFF6A727C;
-    static final int LABEL = 0xFF8A929C;
-    static final int CROSSHAIR = 0x80FFFFFF;
     public static final String[] RANGE_LABELS = {"1D", "1W", "1M", "1Y"};
     private static final String[] RANGE_WORDS = {"today", "this week", "this month", "this year"};
 
@@ -96,15 +90,15 @@ public final class ChartView {
         max += pad;
         float span = max - min;
         boolean up = s.change() >= 0;
-        int line = up ? GREEN : RED;
+        int line = up ? Theme.GREEN : Theme.RED;
         int area = (line & 0x00FFFFFF) | (detailed ? 0x30000000 : 0x26000000);
 
         if (detailed) {
             for (int i = 0; i <= 4; i++) {
                 int gy = py + Math.round(ph * i / 4f);
-                g.fill(px, gy, px + pw, gy + 1, GRID);
+                g.fill(px, gy, px + pw, gy + 1, Theme.GRID);
                 float price = max - span * i / 4f;
-                g.text(font, priceLabel(price), px + pw + 4, gy - 4, LABEL, false);
+                g.text(font, priceLabel(price), px + pw + 4, gy - 4, Theme.CHART_LABEL, false);
             }
         }
 
@@ -123,7 +117,7 @@ public final class ChartView {
         }
         if (s.baseline() > 0) {
             int by = py + ph - 1 - Math.round(((float) s.baseline() - min) / span * (ph - 1));
-            for (int dx = 0; dx < pw; dx += 4) g.fill(px + dx, by, px + Math.min(pw, dx + 2), by + 1, DASH);
+            for (int dx = 0; dx < pw; dx += 4) g.fill(px + dx, by, px + Math.min(pw, dx + 2), by + 1, Theme.DASH);
         }
         int thick = detailed && ph > 60 ? 2 : 1;
         for (int col = 0; col < pw; col++) {
@@ -140,7 +134,7 @@ public final class ChartView {
                 String text = f.format(Instant.ofEpochSecond(s.times()[idx]));
                 int lx = px + Math.round(idx / (float) (n - 1) * (pw - 1)) - font.width(text) / 2;
                 lx = Math.max(px, Math.min(px + pw - font.width(text), lx));
-                g.text(font, text, lx, bottom + 3, LABEL, false);
+                g.text(font, text, lx, bottom + 3, Theme.CHART_LABEL, false);
             }
         }
 
@@ -150,18 +144,18 @@ public final class ChartView {
             int cx = px + Math.round(idx / (float) (n - 1) * (pw - 1));
             float v = s.values()[idx];
             int cy = py + ph - 1 - Math.round((v - min) / span * (ph - 1));
-            g.fill(cx, py, cx + 1, bottom, CROSSHAIR);
-            g.fill(cx - 1, cy - 1, cx + 2, cy + 2, 0xFFFFFFFF);
+            g.fill(cx, py, cx + 1, bottom, Theme.CROSSHAIR);
+            g.fill(cx - 1, cy - 1, cx + 2, cy + 2, Theme.DOT);
             List<Component> tip = new ArrayList<>();
             tip.add(Component.literal(Money.usd(v)).withColor(0xFFFFFF));
             if (s.baseline() > 0) {
                 double d = v - s.baseline();
                 tip.add(Component.literal(arrow(d) + " " + String.format(Locale.US, "%+.2f (%s)", d, Money.percent(d / s.baseline() * 100.0)))
-                        .withColor((d >= 0 ? GREEN : RED) & 0xFFFFFF));
+                        .withColor(d >= 0 ? 0x55DD77 : 0xFF5566));
             }
             if (s.times().length == n) {
                 tip.add(Component.literal(TIME_FORMATS[Math.max(0, Math.min(3, s.range()))].withZone(ZoneId.systemDefault())
-                        .format(Instant.ofEpochSecond(s.times()[idx]))).withColor(LABEL & 0xFFFFFF));
+                        .format(Instant.ofEpochSecond(s.times()[idx]))).withColor(0x8A929C));
             }
             g.setComponentTooltipForNextFrame(font, tip, mouseX, mouseY);
         }
@@ -195,10 +189,10 @@ public final class ChartView {
         for (int i = 0; i < 4; i++) {
             int tx = x + i * (TAB_W + 2);
             boolean hover = mouseX >= tx && mouseX < tx + TAB_W && mouseY >= y && mouseY < y + TAB_H;
-            int bg = i == selected ? 0xFF3A6EA5 : hover ? 0x40FFFFFF : 0x20FFFFFF;
+            int bg = i == selected ? Theme.TAB_ON : hover ? Theme.TAB_HOVER : Theme.TAB_IDLE;
             g.fill(tx, y, tx + TAB_W, y + TAB_H, bg);
             String label = RANGE_LABELS[i];
-            g.text(font, label, tx + (TAB_W - font.width(label)) / 2, y + 2, i == selected ? 0xFFFFFFFF : LABEL, false);
+            g.text(font, label, tx + (TAB_W - font.width(label)) / 2, y + 2, i == selected ? Theme.TAB_ON_TEXT : Theme.CHART_LABEL, false);
         }
     }
 
@@ -215,17 +209,45 @@ public final class ChartView {
     /** The chart to show for a symbol and range: the server's chart, or today's samples while 1D loads. */
     public static Series series(String symbol, int range) {
         var data = ClientMarketData.chart(symbol, range);
+        var q = ClientMarketData.quote(symbol);
         if (data != null && data.values().length >= 2) {
             long[] times = data.times().length == data.values().length ? data.times() : new long[0];
-            return new Series(data.values(), times, data.baseline(), range);
+            float[] values = data.values();
+            if (range == 0 && marketOpen() && q != null && q.price() > 0 && values[values.length - 1] != (float) q.price()) {
+                // Today's line runs up to the latest price, which arrives more often than chart points.
+                values = java.util.Arrays.copyOf(values, values.length + 1);
+                values[values.length - 1] = (float) q.price();
+                if (times.length > 0) {
+                    times = java.util.Arrays.copyOf(times, times.length + 1);
+                    times[times.length - 1] = Math.max(System.currentTimeMillis() / 1000L, times[times.length - 2] + 1);
+                }
+            }
+            return new Series(values, times, data.baseline(), range);
         }
         if (range == 0) {
-            float[] today = ClientMarketData.history(symbol);
-            var q = ClientMarketData.quote(symbol);
+            float[] today = withLive(ClientMarketData.history(symbol), q);
             double base = q != null && q.previousClose() > 0 ? q.previousClose() : today.length > 0 ? today[0] : 0;
             return new Series(today, new long[0], base, 0);
         }
         return new Series(new float[0], new long[0], 0, range);
+    }
+
+    /**
+     * Today's points with the latest price added at the end while the market is open, so the line
+     * reaches the newest price instead of stopping at the last sample.
+     */
+    public static float[] withLive(float[] points, com.surilexa.stockmarket.network.Payloads.QuoteEntry q) {
+        if (q == null || q.price() <= 0 || points.length == 0 || !marketOpen()) return points;
+        float live = (float) q.price();
+        if (points[points.length - 1] == live) return points;
+        float[] out = java.util.Arrays.copyOf(points, points.length + 1);
+        out[points.length] = live;
+        return out;
+    }
+
+    private static boolean marketOpen() {
+        var snap = ClientMarketData.snapshot();
+        return snap != null && snap.marketOpen();
     }
 
     /** The server's note for this chart (for example, that history fills in over time), or "". */
