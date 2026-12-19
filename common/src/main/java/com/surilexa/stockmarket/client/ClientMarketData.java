@@ -89,6 +89,43 @@ public final class ClientMarketData {
         return charts.get(key);
     }
 
+    private static final Map<String, Payloads.KeyStats> stats = new HashMap<>();
+    private static final Map<String, Long> statsReceivedAt = new HashMap<>();
+    private static final Map<String, Long> statsRequestedAt = new HashMap<>();
+    private static Payloads.WorthData worth;
+    private static long worthRequestedAt;
+
+    public static void onStats(Payloads.KeyStats s) {
+        stats.put(s.symbol(), s);
+        statsReceivedAt.put(s.symbol(), System.currentTimeMillis());
+    }
+
+    /** A stock's key numbers, or null while they load. Asks the server when missing or older than 5 minutes. */
+    public static Payloads.KeyStats stats(String symbol) {
+        long now = System.currentTimeMillis();
+        Long received = statsReceivedAt.get(symbol);
+        Long requested = statsRequestedAt.get(symbol);
+        if ((received == null || now - received > 300_000) && (requested == null || now - requested > 3_000)) {
+            statsRequestedAt.put(symbol, now);
+            com.surilexa.stockmarket.platform.Services.NETWORK.sendToServer(new Payloads.StatsRequest(symbol));
+        }
+        return stats.get(symbol);
+    }
+
+    public static void onWorth(Payloads.WorthData w) {
+        worth = w;
+    }
+
+    /** The player's net worth over time, or null until it arrives. Asks for it again every minute while it's shown. */
+    public static Payloads.WorthData worth() {
+        long now = System.currentTimeMillis();
+        if (now - worthRequestedAt > (worth == null ? 3_000 : 60_000)) {
+            worthRequestedAt = now;
+            com.surilexa.stockmarket.platform.Services.NETWORK.sendToServer(Payloads.WorthRequest.INSTANCE);
+        }
+        return worth;
+    }
+
     private static final Map<String, Payloads.NewsData> news = new HashMap<>();
     private static final Map<String, Long> newsReceivedAt = new HashMap<>();
     private static final Map<String, Long> newsRequestedAt = new HashMap<>();
@@ -157,6 +194,11 @@ public final class ClientMarketData {
         charts.clear();
         chartReceivedAt.clear();
         chartRequestedAt.clear();
+        stats.clear();
+        statsReceivedAt.clear();
+        statsRequestedAt.clear();
+        worth = null;
+        worthRequestedAt = 0;
         news.clear();
         newsReceivedAt.clear();
         newsRequestedAt.clear();

@@ -41,6 +41,14 @@ class HttpTest {
     }
 
     @Test
+    void allowsCompanyNumbersDividendsAndSplits() {
+        assertTrue(ok("https://finnhub.io/api/v1/stock/metric?symbol=AAPL&metric=all"));
+        assertTrue(ok("https://data.alpaca.markets/v1/corporate-actions?symbols=AAPL&types=cash_dividend"));
+        assertFalse(ok("https://paper-api.alpaca.markets/v2/corporate_actions/announcements"));
+        assertFalse(ok("https://broker-api.alpaca.markets/v1/corporate-actions"));
+    }
+
+    @Test
     void refusesTradingAndAccountEndpoints() {
         assertFalse(ok("https://paper-api.alpaca.markets/v2/orders"));
         assertFalse(ok("https://api.alpaca.markets/v2/orders"));

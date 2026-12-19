@@ -63,6 +63,13 @@ public final class FinnhubProvider implements MarketDataProvider {
                 t > 0 ? t : now, now, name());
     }
 
+    /** Finnhub's "basic financials" for one stock: market cap, P/E, the year's high and low, and more. */
+    public JsonObject fetchMetrics(String symbol) throws ProviderException {
+        JsonElement json = Http.getJson(BASE + "/stock/metric?symbol=" + encode(symbol) + "&metric=all", Map.of("X-Finnhub-Token", key()));
+        if (!json.isJsonObject()) throw new ProviderException("Unexpected company numbers response");
+        return json.getAsJsonObject();
+    }
+
     @Override
     public MarketStatus fetchMarketStatus() throws ProviderException {
         JsonElement json = Http.getJson(BASE + "/stock/market-status?exchange=US", Map.of("X-Finnhub-Token", key()));

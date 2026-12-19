@@ -48,7 +48,7 @@ public class StockMarketNeoForge {
     }
 
     private static void registerPayloads(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar("8");
+        PayloadRegistrar registrar = event.registrar("9");
         registrar.playToClient(Payloads.MarketSnapshot.TYPE, Payloads.MarketSnapshot.CODEC);
         registrar.playToClient(Payloads.Portfolio.TYPE, Payloads.Portfolio.CODEC);
         registrar.playToClient(Payloads.TradeFeedback.TYPE, Payloads.TradeFeedback.CODEC);
@@ -58,6 +58,8 @@ public class StockMarketNeoForge {
         registrar.playToClient(Payloads.ChartData.TYPE, Payloads.ChartData.CODEC);
         registrar.playToClient(Payloads.NewsData.TYPE, Payloads.NewsData.CODEC);
         registrar.playToClient(Payloads.Leaderboard.TYPE, Payloads.Leaderboard.CODEC);
+        registrar.playToClient(Payloads.KeyStats.TYPE, Payloads.KeyStats.CODEC);
+        registrar.playToClient(Payloads.WorthData.TYPE, Payloads.WorthData.CODEC);
         registrar.playToServer(Payloads.NewsRequest.TYPE, Payloads.NewsRequest.CODEC,
                 (p, ctx) -> MarketSync.handleNews((ServerPlayer) ctx.player(), p));
         registrar.playToServer(Payloads.SearchRequest.TYPE, Payloads.SearchRequest.CODEC,
@@ -81,5 +83,13 @@ public class StockMarketNeoForge {
                 (p, ctx) -> MarketSync.handleWatch((ServerPlayer) ctx.player(), p));
         registrar.playToServer(Payloads.LeaderboardRequest.TYPE, Payloads.LeaderboardRequest.CODEC,
                 (p, ctx) -> MarketSync.handleLeaderboard((ServerPlayer) ctx.player()));
+        registrar.playToServer(Payloads.StatsRequest.TYPE, Payloads.StatsRequest.CODEC,
+                (p, ctx) -> MarketSync.handleStats((ServerPlayer) ctx.player(), p));
+        registrar.playToServer(Payloads.WorthRequest.TYPE, Payloads.WorthRequest.CODEC,
+                (p, ctx) -> MarketSync.handleWorth((ServerPlayer) ctx.player()));
+        registrar.playToServer(Payloads.AlertRequest.TYPE, Payloads.AlertRequest.CODEC,
+                (p, ctx) -> MarketSync.handleAlert((ServerPlayer) ctx.player(), p));
+        registrar.playToServer(Payloads.RecurringRequest.TYPE, Payloads.RecurringRequest.CODEC,
+                (p, ctx) -> MarketSync.handleRecurring((ServerPlayer) ctx.player(), p));
     }
 }

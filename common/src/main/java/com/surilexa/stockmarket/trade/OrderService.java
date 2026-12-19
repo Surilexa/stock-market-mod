@@ -27,7 +27,8 @@ import java.util.UUID;
  * every open order against the latest price while trading is allowed: it fills limit orders whose
  * price was reached, moves trailing stops up after new highs, and sells stops whose price was
  * reached. It also ends orders that ran out of time and stops on stocks the player no longer owns.
- * Players who are offline hear about it when they join.
+ * Players who are offline hear about it when they join. It also pays dividends, applies stock
+ * splits, makes recurring buys and checks price alerts.
  */
 public final class OrderService {
     /** {@code hours} value meaning "until the market closes today". */
@@ -166,7 +167,33 @@ public final class OrderService {
                 + duration + "." + status + waits);
     }
 
-    /** Cancels one of the player's orders, or all of them when {@code id} is negative. */
+    /** Sets a price alert from "200", "$200" or "5%". The caller should make sure a recent price is cached first. */
+    public static TradeResult addAlert(ServerPlayer player, String symbol, String when) {
+        Optional<Quote> quote = PriceService.getIfRunning().flatMap(p -> p.getQuote(symbol));
+        if (quote.isEmpty()) return TradeResult.fail("No price found for " + symbol);
+        PriceAlerts.Added added = PriceAlerts.add(TradeService.account(player), symbol, when, BigDecimal.valueOf(quote.get().price()),
+                System.currentTimeMillis(), StockConfig.get());
+        if (added.result().success()) watch(player);
+        return added.result();
+    }
+
+    /** Sets up a recurring buy of a dollar amount. {@code schedule} is like "daily", "monday" or "monthly 15". */
+    public static TradeResult addRecurring(ServerPlayer player, String symbol, String amount, String schedule) {
+        if (PriceService.getIfRunning().flatMap(p -> p.getQuote(symbol)).isEmpty()) {
+            return TradeResult.fail("No price found for " + symbol);
+        }
+        RecurringBuys.Added added = RecurringBuys.add(TradeService.account(player), symbol, amount, schedule,
+                System.currentTimeMillis(), StockConfig.get());
+        if (added.result().success()) watch(player);
+        return added.result();
+    }
+
+    private static void watch(ServerPlayer player) {
+        AccountStore.get().markChanged(player.getUUID());
+        PriceService.get().setOrderSymbols(orderSymbols());
+    }
+
+    /** Cancels one of the player's orders, alerts or recurring buys, or all orders when {@code id} is negative. */
     public static TradeResult cancel(ServerPlayer player, int id) {
         Account account = TradeService.account(player);
         if (id < 0) {
@@ -176,8 +203,21 @@ public final class OrderService {
             AccountStore.get().markChanged(player.getUUID());
             return TradeResult.ok("Cancelled " + n + (n == 1 ? " order" : " orders"));
         }
+        // Alerts and recurring buys share the orders' numbers.
+        for (Account.PriceAlert a : account.alerts) {
+            if (a.id != id) continue;
+            account.alerts.remove(a);
+            AccountStore.get().markChanged(player.getUUID());
+            return TradeResult.ok("Cancelled alert #" + id + ": " + PriceAlerts.describe(a));
+        }
+        for (Account.RecurringBuy r : account.recurring) {
+            if (r.id != id) continue;
+            account.recurring.remove(r);
+            AccountStore.get().markChanged(player.getUUID());
+            return TradeResult.ok("Cancelled recurring buy #" + id + ": " + RecurringBuys.describe(r));
+        }
         Account.Order o = LimitOrders.cancel(account, id);
-        if (o == null) return TradeResult.fail("You have no open order #" + id);
+        if (o == null) return TradeResult.fail("You have no order, alert or recurring buy #" + id);
         AccountStore.get().markChanged(player.getUUID());
         return TradeResult.ok("Cancelled " + StopOrders.noun(o) + " #" + o.id + ": " + LimitOrders.describe(o));
     }
@@ -197,8 +237,13 @@ public final class OrderService {
 
         for (Map.Entry<UUID, Account> e : store.all().entrySet()) {
             Account account = e.getValue();
-            if (account.orders.isEmpty()) continue;
             UUID id = e.getKey();
+            // Splits first, so orders and alerts are compared with prices on the same scale.
+            if (config.dividendsAndSplits) applyCorporateActions(server, prices, id, account, now, config);
+            checkAlerts(server, prices, id, account, now, open, config);
+            if (canFill) buyRecurring(server, prices, id, account, now, open, config);
+            addSymbols(account, now, symbols);
+            if (account.orders.isEmpty()) continue;
             for (Account.Order o : LimitOrders.expire(account, now)) {
                 store.markChanged(id);
                 tell(server, id, account, "Your " + StopOrders.noun(o) + " #" + o.id + " ended without "
@@ -217,6 +262,7 @@ public final class OrderService {
                     if (q.isEmpty()) continue;
                     // Don't fill on an old price; the symbol is refreshed often because it has an order.
                     if (open && now - q.get().fetchedAt() > config.maxQuoteAgeSeconds * 1000L) continue;
+                    if (prices.corporateActions().awaitingSplitPrice(o.symbol, q.get(), now)) continue;
                     BigDecimal price = BigDecimal.valueOf(q.get().price());
                     if (o.isStop()) {
                         trailed |= StopOrders.raiseTrail(o, price);
@@ -247,9 +293,81 @@ public final class OrderService {
                 // A trailing stop that moved up is saved and shown to the player.
                 if (trailed) store.markChanged(id);
             }
-            for (Account.Order o : account.orders) symbols.add(o.symbol);
         }
         prices.setOrderSymbols(symbols);
+        if (ticks % (20 * 60 * WORTH_MINUTES) == 0) recordWorth(prices, now);
+    }
+
+    /** How often net worth is noted for the portfolio charts. */
+    private static final int WORTH_MINUTES = 5;
+
+    private static void recordWorth(PriceService prices, long now) {
+        AccountStore.get().all().forEach((id, account) -> {
+            // Right after a split the old price would show a jump that never happened.
+            boolean wait = account.positions.keySet().stream().anyMatch(s -> prices.getQuote(s)
+                    .map(q -> prices.corporateActions().awaitingSplitPrice(s, q, now)).orElse(false));
+            if (!wait) AccountStore.get().recordWorth(id, now, TradeService.netWorth(account));
+        });
+    }
+
+    private static void applyCorporateActions(MinecraftServer server, PriceService prices, UUID id, Account account, long now,
+                                              StockConfig config) {
+        List<com.surilexa.stockmarket.market.CorporateAction> actions = prices.corporateActions().actions();
+        if (actions.isEmpty()) return;
+        int applied = account.appliedActions.size();
+        for (CorporateActions.Applied a : CorporateActions.apply(account, actions, now, prices.corporateActions().since(),
+                s -> prices.getQuote(s).map(q -> BigDecimal.valueOf(q.price())).orElse(null), config)) {
+            boolean split = a.action().isSplit();
+            TradeService.record(id, account.name, split ? "SPLIT" : "DIVIDEND", a.action().symbol(), split ? a.sharesNow() : a.shares(),
+                    split ? BigDecimal.ZERO : a.action().rate(), a.cash(), account);
+            tell(server, id, account, a.message(), true);
+        }
+        if (account.appliedActions.size() != applied) AccountStore.get().markChanged(id);
+    }
+
+    private static void checkAlerts(MinecraftServer server, PriceService prices, UUID id, Account account, long now, boolean open,
+                                    StockConfig config) {
+        if (account.alerts.isEmpty()) return;
+        for (Account.PriceAlert a : List.copyOf(account.alerts)) {
+            Optional<Quote> q = prices.getQuote(a.symbol);
+            if (q.isEmpty() || (open && now - q.get().fetchedAt() > config.maxQuoteAgeSeconds * 1000L)) continue;
+            if (prices.corporateActions().awaitingSplitPrice(a.symbol, q.get(), now) || !PriceAlerts.fires(a, q.get(), open)) continue;
+            account.alerts.remove(a);
+            AccountStore.get().markChanged(id);
+            tell(server, id, account, PriceAlerts.firedMessage(a, q.get()), true);
+            ServerPlayer player = server.getPlayerList().getPlayer(id);
+            if (player != null) {
+                player.playSound(net.minecraft.sounds.SoundEvents.EXPERIENCE_ORB_PICKUP, 0.6f, 1.2f);
+            }
+        }
+    }
+
+    private static void buyRecurring(MinecraftServer server, PriceService prices, UUID id, Account account, long now, boolean open,
+                                     StockConfig config) {
+        if (account.recurring.isEmpty() || !config.allowRecurringBuys) return;
+        for (Account.RecurringBuy r : List.copyOf(account.recurring)) {
+            if (now < r.nextAt) continue;
+            Optional<Quote> q = prices.getQuote(r.symbol);
+            if (q.isEmpty() || (open && now - q.get().fetchedAt() > config.maxQuoteAgeSeconds * 1000L)) continue;
+            if (prices.corporateActions().awaitingSplitPrice(r.symbol, q.get(), now)) continue;
+            BigDecimal price = BigDecimal.valueOf(q.get().price());
+            Ledger.Fill fill = RecurringBuys.run(account, r, price, now, config);
+            AccountStore.get().markChanged(id);
+            if (fill.success()) {
+                TradeService.record(id, account.name, "AUTO_BUY", r.symbol, fill.shares(), price, fill.total(), account);
+                tell(server, id, account, "Recurring buy: " + fill.result().message(), true);
+            } else {
+                tell(server, id, account, "Skipped your recurring buy of " + RecurringBuys.describe(r) + ": " + fill.result().message()
+                        + ". Next try " + MarketHours.describeNewYorkDate(r.nextAt), false);
+            }
+        }
+    }
+
+    /** Stocks whose prices have to stay fresh for this account: orders, alerts, and recurring buys that are due soon. */
+    private static void addSymbols(Account account, long now, Set<String> symbols) {
+        for (Account.Order o : account.orders) symbols.add(o.symbol);
+        for (Account.PriceAlert a : account.alerts) symbols.add(a.symbol);
+        for (Account.RecurringBuy r : account.recurring) if (r.nextAt - now < 10 * 60_000L) symbols.add(r.symbol);
     }
 
     /** Messages about orders that filled or ended while the player was offline. */
@@ -275,7 +393,7 @@ public final class OrderService {
     private static Set<String> orderSymbols() {
         Set<String> symbols = new HashSet<>();
         for (Account a : AccountStore.get().all().values()) {
-            for (Account.Order o : a.orders) symbols.add(o.symbol);
+            addSymbols(a, System.currentTimeMillis(), symbols);
         }
         return symbols;
     }

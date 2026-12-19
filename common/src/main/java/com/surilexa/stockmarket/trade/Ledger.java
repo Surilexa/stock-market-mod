@@ -61,6 +61,7 @@ public final class Ledger {
                     + ", you have " + Money.usd(available)
                     + (held.signum() > 0 ? " free (" + Money.usd(held) + " is held for your limit orders)" : ""));
         }
+        CorporateActions.mark(account, symbol, System.currentTimeMillis());
         account.cash = account.cash.subtract(total);
         Account.Position pos = account.positions.computeIfAbsent(symbol, k -> new Account.Position());
         pos.shares = pos.shares.add(shares);
@@ -112,6 +113,7 @@ public final class Ledger {
         if (net.add(account.cash).signum() < 0) {
             return Fill.fail("The " + Money.usd(fee) + " fee is more than this sale and your cash combined");
         }
+        CorporateActions.mark(account, symbol, System.currentTimeMillis());
         // Average-cost accounting: remove the sold fraction of the cost basis.
         BigDecimal basisSold = pos.shares.compareTo(shares) == 0 ? pos.costBasis
                 : Money.cash(pos.costBasis.multiply(shares).divide(pos.shares, 10, RoundingMode.HALF_UP), RoundingMode.HALF_UP);

@@ -69,10 +69,12 @@ public final class PriceService {
     private final java.util.Set<String> batchMissing = ConcurrentHashMap.newKeySet();
     private final AtomicLong version = new AtomicLong();
     private final ScheduledExecutorService scheduler;
-    private final MarketDataProvider finnhub = new FinnhubProvider();
+    private final FinnhubProvider finnhub = new FinnhubProvider();
     private final AlpacaProvider alpaca = new AlpacaProvider();
     private final ChartService charts;
     private final NewsService news;
+    private final StatsService stats;
+    private final CorporateActionFeed corporateActions;
     /** One closing price per symbol per day (yyyy-MM-dd), for week, month and year charts without Alpaca. */
     private final Map<String, java.util.TreeMap<String, Float>> daily = new ConcurrentHashMap<>();
     private static final int MAX_DAILY = 400;
@@ -104,6 +106,8 @@ public final class PriceService {
         this.scheduler = executor;
         this.charts = new ChartService(this, alpaca, executor);
         this.news = new NewsService(this, executor);
+        this.stats = new StatsService(finnhub, alpaca, executor);
+        this.corporateActions = new CorporateActionFeed(cacheFile.getParent(), alpaca);
     }
 
     public static PriceService get() {
@@ -154,6 +158,15 @@ public final class PriceService {
                 StockMarket.LOG.error("Unexpected error while downloading the stock list", e);
             }
         }, 15, 6 * 3600, TimeUnit.SECONDS);
+        scheduler.scheduleWithFixedDelay(() -> {
+            try {
+                java.util.Set<String> symbols = new java.util.TreeSet<>(watchlist);
+                symbols.addAll(quotes.keySet());
+                corporateActions.refresh(symbols);
+            } catch (RuntimeException e) {
+                StockMarket.LOG.error("Unexpected error while fetching dividends and splits", e);
+            }
+        }, 10, 3600, TimeUnit.SECONDS);
         scheduler.scheduleAtFixedRate(this::sampleSafely, 30, SAMPLE_MINUTES * 60L, TimeUnit.SECONDS);
         // The small charts in the stock list come from Alpaca's bars when the server has Alpaca keys.
         scheduler.scheduleWithFixedDelay(this::refreshLinesSafely, 20, 30, TimeUnit.SECONDS);
@@ -503,6 +516,7 @@ public final class PriceService {
     private void sampleSafely() {
         try {
             if (!status.open()) return;
+            corporateActions.adjustCloses(this);
             String today = MarketHours.today();
             if (!today.equals(intradayDay)) {
                 intraday.clear();
@@ -594,6 +608,25 @@ public final class PriceService {
     /** Headlines for one stock, or market headlines when {@code symbol} is empty, plus today's movers. */
     public CompletableFuture<NewsService.News> news(String symbol) {
         return news.news(symbol);
+    }
+
+    /** Market cap, P/E, the year's high and low, and volume. */
+    public CompletableFuture<StatsService.Stats> stats(String symbol) {
+        return stats.stats(symbol);
+    }
+
+    /** Known dividends and splits. */
+    public CorporateActionFeed corporateActions() {
+        return corporateActions;
+    }
+
+    /** Divides the recorded closes from before a split's date by its rate. */
+    void scaleClosesBefore(String symbol, String date, double rate) {
+        java.util.TreeMap<String, Float> closes = daily.get(symbol);
+        if (closes == null) return;
+        synchronized (closes) {
+            closes.headMap(date, false).replaceAll((day, close) -> (float) (close / rate));
+        }
     }
 
     public long historyVersion() {

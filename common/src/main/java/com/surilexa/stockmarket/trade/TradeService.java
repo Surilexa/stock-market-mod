@@ -140,6 +140,9 @@ public final class TradeService {
                 return Optional.of("The price for " + symbol + " is " + age + "s old; waiting for a fresh one");
             }
         }
+        if (service.get().corporateActions().awaitingSplitPrice(symbol, quote.get(), System.currentTimeMillis())) {
+            return Optional.of(symbol + " just split. Waiting for its first price since then");
+        }
         return Optional.empty();
     }
 
@@ -152,7 +155,9 @@ public final class TradeService {
      * Adds a trade to the player's activity list and the trade log, and marks their portfolio for
      * sending. Works for offline players too (limit orders fill while they're away).
      *
-     * @param action BUY, SELL, LIMIT_BUY, LIMIT_SELL, STOP_SELL, DEPOSIT or WITHDRAW
+     * @param action BUY, SELL, LIMIT_BUY, LIMIT_SELL, STOP_SELL, AUTO_BUY, DIVIDEND, SPLIT, DEPOSIT or
+     *               WITHDRAW. For a dividend {@code price} is dollars per share; for a split
+     *               {@code shares} is the new share count.
      */
     public static void record(UUID id, String name, String action, String symbol, BigDecimal shares, BigDecimal price,
                               BigDecimal total, Account account) {
@@ -160,6 +165,8 @@ public final class TradeService {
         store.markChanged(id);
         boolean emeralds = "EMERALD".equals(symbol);
         String detail = emeralds ? shares.toPlainString() + " emeralds"
+                : action.equals("SPLIT") ? symbol + ": now " + Money.shares(shares) + " shares"
+                : action.equals("DIVIDEND") ? symbol + " on " + Money.shares(shares) + " shares"
                 : Money.shares(shares) + " " + symbol + " @ " + Money.usd(price);
         boolean spent = action.endsWith("BUY") || action.equals("WITHDRAW");
         BigDecimal signed = spent ? total.negate() : total;

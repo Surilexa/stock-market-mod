@@ -91,6 +91,17 @@ public final class StockConfig {
     /** Widest trailing stop, in percent under the highest price. The tightest is 1%. */
     public int maxTrailPercent = 50;
 
+    /** Pay real dividends on shares players hold, and adjust shares when a stock splits. Needs Alpaca keys. */
+    public boolean dividendsAndSplits = true;
+    /** Let players set price alerts, which tell them when a stock reaches a price or moves a percent in a day. */
+    public boolean allowPriceAlerts = true;
+    /** Most price alerts one player can have. */
+    public int maxPriceAlerts = 20;
+    /** Let players set up recurring buys, like $100 of SPY every Monday. */
+    public boolean allowRecurringBuys = true;
+    /** Most recurring buys one player can have. */
+    public int maxRecurringBuys = 10;
+
     public EmeraldExchange emeraldExchange = new EmeraldExchange();
 
     public static final class EmeraldExchange {
@@ -174,6 +185,8 @@ public final class StockConfig {
         maxOrderHours = Math.max(1, Math.min(24 * 30, maxOrderHours));
         maxStopDays = Math.max(0, Math.min(365, maxStopDays));
         maxTrailPercent = Math.max(1, Math.min(90, maxTrailPercent));
+        maxPriceAlerts = Math.max(1, Math.min(100, maxPriceAlerts));
+        maxRecurringBuys = Math.max(1, Math.min(50, maxRecurringBuys));
         if (startingBalance == null || startingBalance.signum() < 0) startingBalance = new BigDecimal("10000");
         if (commissionPerTrade == null || commissionPerTrade.signum() < 0) commissionPerTrade = BigDecimal.ZERO;
         if (emeraldExchange == null) emeraldExchange = new EmeraldExchange();

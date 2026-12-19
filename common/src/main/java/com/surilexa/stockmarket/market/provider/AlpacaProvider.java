@@ -3,12 +3,16 @@ package com.surilexa.stockmarket.market.provider;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.surilexa.stockmarket.config.StockConfig;
+import com.surilexa.stockmarket.market.CorporateAction;
 import com.surilexa.stockmarket.market.MarketStatus;
 import com.surilexa.stockmarket.market.Quote;
 
+import java.math.BigDecimal;
+import java.math.MathContext;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -22,6 +26,7 @@ import java.util.Map;
 public final class AlpacaProvider implements MarketDataProvider {
     private static final String DATA_BASE = "https://data.alpaca.markets/v2";
     private static final String TRADING_BASE = "https://paper-api.alpaca.markets/v2";
+    private static final String ACTIONS_URL = "https://data.alpaca.markets/v1/corporate-actions";
     private static final int BATCH_SIZE = 50;
 
     @Override
@@ -167,6 +172,107 @@ public final class AlpacaProvider implements MarketDataProvider {
                     if (c > 0) list.add(new Bar(t, c));
                 } catch (RuntimeException ignored) {
                     // skip a malformed bar
+                }
+            }
+        }
+    }
+
+    /** One day's trading: start time in epoch seconds, prices and shares traded. */
+    public record DayBar(long time, double high, double low, double close, double volume) {}
+
+    /** Set once Alpaca refuses whole-market data, so it isn't asked for again every time. */
+    private volatile boolean wholeMarketRefused;
+
+    /**
+     * One bar a day from {@code start}, oldest first, with volume from every US exchange. Free
+     * accounts can read those up to 15 minutes ago. If Alpaca refuses, the bars come from the
+     * configured feed with volume 0, since the free IEX feed only sees a few percent of all trades.
+     */
+    public List<DayBar> fetchDailyBars(String symbol, Instant start) throws ProviderException {
+        if (!wholeMarketRefused) {
+            try {
+                return dailyBars(symbol, start, "sip", true);
+            } catch (ProviderException e) {
+                if (e.isRateLimited()) throw e;
+                wholeMarketRefused = true;
+            }
+        }
+        return dailyBars(symbol, start, StockConfig.get().alpacaFeed, false);
+    }
+
+    private List<DayBar> dailyBars(String symbol, Instant start, String feed, boolean volume) throws ProviderException {
+        Instant end = Instant.now().minusSeconds(16 * 60);
+        JsonElement json = Http.getJson(DATA_BASE + "/stocks/bars?symbols=" + URLEncoder.encode(symbol, StandardCharsets.UTF_8)
+                + "&timeframe=1Day&limit=10000&adjustment=split&sort=asc"
+                + "&start=" + URLEncoder.encode(start.toString(), StandardCharsets.UTF_8)
+                + "&end=" + URLEncoder.encode(end.toString(), StandardCharsets.UTF_8)
+                + "&feed=" + URLEncoder.encode(feed, StandardCharsets.UTF_8), headers());
+        JsonObject bars = json.isJsonObject() ? obj(json.getAsJsonObject(), "bars") : null;
+        List<DayBar> out = new java.util.ArrayList<>();
+        if (bars == null || !bars.has(symbol) || !bars.get(symbol).isJsonArray()) return out;
+        for (JsonElement e : bars.getAsJsonArray(symbol)) {
+            if (!e.isJsonObject()) continue;
+            JsonObject b = e.getAsJsonObject();
+            try {
+                out.add(new DayBar(Instant.parse(b.get("t").getAsString()).getEpochSecond(), FinnhubProvider.num(b, "h"),
+                        FinnhubProvider.num(b, "l"), FinnhubProvider.num(b, "c"), volume ? FinnhubProvider.num(b, "v") : 0));
+            } catch (RuntimeException ignored) {
+                // skip a malformed bar
+            }
+        }
+        return out;
+    }
+
+    /** Cash dividends and splits for these stocks, by the date they're processed. */
+    public List<CorporateAction> fetchCorporateActions(Collection<String> symbols, LocalDate start, LocalDate end)
+            throws ProviderException {
+        Map<String, CorporateAction> out = new LinkedHashMap<>();
+        String pageToken = null;
+        for (int page = 0; page < 10; page++) {
+            String url = ACTIONS_URL + "?symbols=" + URLEncoder.encode(String.join(",", symbols), StandardCharsets.UTF_8)
+                    + "&types=cash_dividend,stock_dividend,forward_split,reverse_split&start=" + start + "&end=" + end + "&limit=1000"
+                    + (pageToken != null ? "&page_token=" + URLEncoder.encode(pageToken, StandardCharsets.UTF_8) : "");
+            JsonElement json = Http.getJson(url, headers());
+            if (!json.isJsonObject()) throw new ProviderException("Unexpected corporate actions response");
+            JsonObject root = json.getAsJsonObject();
+            JsonObject groups = obj(root, "corporate_actions");
+            if (groups != null) parseCorporateActions(groups, out);
+            JsonElement next = root.get("next_page_token");
+            if (next == null || next.isJsonNull() || next.getAsString().isEmpty()) break;
+            pageToken = next.getAsString();
+        }
+        return List.copyOf(out.values());
+    }
+
+    /** Adds the dividends and splits in a response's {@code "corporate_actions"} object to {@code out}, by key. */
+    static void parseCorporateActions(JsonObject groups, Map<String, CorporateAction> out) {
+        for (String group : List.of("cash_dividends", "stock_dividends", "forward_splits", "reverse_splits")) {
+            JsonElement list = groups.get(group);
+            if (list == null || !list.isJsonArray()) continue;
+            for (JsonElement e : list.getAsJsonArray()) {
+                try {
+                    JsonObject o = e.getAsJsonObject();
+                    CorporateAction a;
+                    if (group.equals("cash_dividends")) {
+                        JsonElement currency = o.get("currency");
+                        boolean dollars = currency == null || currency.isJsonNull() || currency.getAsString().isBlank()
+                                || currency.getAsString().equalsIgnoreCase("USD");
+                        if (!dollars) continue;
+                        a = new CorporateAction(o.get("symbol").getAsString(), CorporateAction.Kind.DIVIDEND, o.get("ex_date").getAsString(),
+                                o.get("rate").getAsBigDecimal(), o.has("special") && o.get("special").getAsBoolean());
+                    } else {
+                        // A stock dividend of 5% gives 1.05 shares for each one held, like a small split.
+                        BigDecimal rate = group.equals("stock_dividends") ? o.get("rate").getAsBigDecimal()
+                                : o.get("new_rate").getAsBigDecimal().divide(o.get("old_rate").getAsBigDecimal(), MathContext.DECIMAL64);
+                        a = new CorporateAction(o.get("symbol").getAsString(), CorporateAction.Kind.SPLIT, o.get("ex_date").getAsString(),
+                                rate, false);
+                    }
+                    if (!a.valid()) continue;
+                    // Two different payments on one day are paid together; the same one listed twice is paid once.
+                    out.merge(a.key(), a, (x, y) -> x.isSplit() || x.rate().compareTo(y.rate()) == 0 ? x
+                            : new CorporateAction(x.symbol(), x.kind(), x.exDate(), x.rate().add(y.rate()), x.special()));
+                } catch (RuntimeException ignored) {
+                    // skip a record with missing fields
                 }
             }
         }

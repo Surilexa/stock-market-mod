@@ -37,6 +37,8 @@ public final class ServerHooks {
         AccountStore.get().all().values().forEach(a -> {
             owned.addAll(a.positions.keySet());
             a.orders.forEach(o -> owned.add(o.symbol));
+            a.alerts.forEach(o -> owned.add(o.symbol));
+            a.recurring.forEach(o -> owned.add(o.symbol));
         });
         PriceService.get().track(owned);
     }

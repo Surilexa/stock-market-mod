@@ -21,6 +21,19 @@ public final class Account {
     public int nextOrderId = 1;
     /** Messages for the player about orders that filled or expired while they were offline. */
     public List<String> notices = new ArrayList<>();
+    /** Price alerts that haven't gone off yet, oldest first. */
+    public List<PriceAlert> alerts = new ArrayList<>();
+    /** Purchases that repeat on a schedule, oldest first. */
+    public List<RecurringBuy> recurring = new ArrayList<>();
+    /** All dividends received, in dollars. They're part of {@link #realizedProfit} too. */
+    public BigDecimal dividends = BigDecimal.ZERO;
+    /**
+     * Shares of each stock held just before the first trade of a session (by date), so dividends and
+     * splits go to the shares held at that day's open. See {@link com.surilexa.stockmarket.trade.CorporateActions}.
+     */
+    public Map<String, TreeMap<String, BigDecimal>> shareMarks = new TreeMap<>();
+    /** Dividends and splits this account already had, with their dates. */
+    public Map<String, String> appliedActions = new TreeMap<>();
 
     public static final int HISTORY_LIMIT = 50;
     public static final int NOTICE_LIMIT = 20;
@@ -50,6 +63,42 @@ public final class Account {
         public BigDecimal averageCost() {
             return shares.signum() == 0 ? BigDecimal.ZERO
                     : costBasis.divide(shares, 4, java.math.RoundingMode.HALF_UP);
+        }
+    }
+
+    /** Tells the player once when a stock reaches a price, or moves a percent in a day. */
+    public static final class PriceAlert {
+        /** Numbered together with orders, so one number means one thing. */
+        public int id;
+        public String symbol = "";
+        /** The price to wait for, or null for a percent move. */
+        public BigDecimal price;
+        /** Goes off at or above {@link #price}; at or below it when false. */
+        public boolean above;
+        /** The move in one day to wait for, up or down, or null for a price. */
+        public BigDecimal percent;
+        public long createdAt;
+
+        boolean usable() {
+            return symbol != null && !symbol.isEmpty()
+                    && (percent != null ? percent.signum() > 0 : price != null && price.signum() > 0);
+        }
+    }
+
+    /** Buys the same dollar amount of a stock on a schedule. */
+    public static final class RecurringBuy {
+        /** Numbered together with orders, so one number means one thing. */
+        public int id;
+        public String symbol = "";
+        public BigDecimal dollars = BigDecimal.ZERO;
+        /** "daily", "mon" to "fri", or "month-N". */
+        public String schedule = "";
+        /** When the next purchase is due. It happens at the first chance to trade after this. */
+        public long nextAt;
+
+        boolean usable() {
+            return symbol != null && !symbol.isEmpty() && dollars != null && dollars.signum() > 0 && schedule != null
+                    && schedule.matches("daily|mon|tue|wed|thu|fri|month-([1-9]|1[0-9]|2[0-8])");
         }
     }
 
@@ -173,7 +222,18 @@ public final class Account {
         orders = orders == null ? new ArrayList<>() : new ArrayList<>(orders);
         orders.removeIf(o -> o == null || !o.repair());
         for (Order o : orders) nextOrderId = Math.max(nextOrderId, o.id + 1);
+        alerts = alerts == null ? new ArrayList<>() : new ArrayList<>(alerts);
+        alerts.removeIf(a -> a == null || !a.usable());
+        for (PriceAlert a : alerts) nextOrderId = Math.max(nextOrderId, a.id + 1);
+        recurring = recurring == null ? new ArrayList<>() : new ArrayList<>(recurring);
+        recurring.removeIf(r -> r == null || !r.usable());
+        for (RecurringBuy r : recurring) nextOrderId = Math.max(nextOrderId, r.id + 1);
         if (nextOrderId < 1) nextOrderId = 1;
+        if (dividends == null) dividends = BigDecimal.ZERO;
+        shareMarks = shareMarks == null ? new TreeMap<>() : new TreeMap<>(shareMarks);
+        shareMarks.values().removeIf(m -> m == null || m.containsValue(null));
+        appliedActions = appliedActions == null ? new TreeMap<>() : new TreeMap<>(appliedActions);
+        appliedActions.values().removeIf(java.util.Objects::isNull);
         notices = notices == null ? new ArrayList<>() : new ArrayList<>(notices);
         notices.removeIf(java.util.Objects::isNull);
     }

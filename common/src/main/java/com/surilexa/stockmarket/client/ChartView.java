@@ -186,20 +186,28 @@ public final class ChartView {
     }
 
     public static void drawTabs(GuiGraphicsExtractor g, Font font, int x, int y, int selected, int mouseX, int mouseY) {
-        for (int i = 0; i < 4; i++) {
+        drawTabs(g, font, x, y, RANGE_LABELS, selected, mouseX, mouseY);
+    }
+
+    static void drawTabs(GuiGraphicsExtractor g, Font font, int x, int y, String[] labels, int selected, int mouseX, int mouseY) {
+        for (int i = 0; i < labels.length; i++) {
             int tx = x + i * (TAB_W + 2);
             boolean hover = mouseX >= tx && mouseX < tx + TAB_W && mouseY >= y && mouseY < y + TAB_H;
             int bg = i == selected ? Theme.TAB_ON : hover ? Theme.TAB_HOVER : Theme.TAB_IDLE;
             g.fill(tx, y, tx + TAB_W, y + TAB_H, bg);
-            String label = RANGE_LABELS[i];
+            String label = labels[i];
             g.text(font, label, tx + (TAB_W - font.width(label)) / 2, y + 2, i == selected ? Theme.TAB_ON_TEXT : Theme.CHART_LABEL, false);
         }
     }
 
     /** The tab under the mouse, or -1. */
     public static int tabAt(int x, int y, double mouseX, double mouseY) {
+        return tabAt(x, y, RANGE_LABELS.length, mouseX, mouseY);
+    }
+
+    static int tabAt(int x, int y, int count, double mouseX, double mouseY) {
         if (mouseY < y || mouseY >= y + TAB_H) return -1;
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < count; i++) {
             int tx = x + i * (TAB_W + 2);
             if (mouseX >= tx && mouseX < tx + TAB_W) return i;
         }

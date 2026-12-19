@@ -10,6 +10,9 @@ A Minecraft mod for **Fabric and NeoForge** (Minecraft 26.3) that lets players t
 - Buy by dollar amount (`$250` buys part of a share) or by shares
 - **Limit orders**: buy at or below your price, or sell at or above it, until the market closes or for up to 72 hours. One placed while the market is closed starts at the next open (Monday morning on a weekend). They fill even while you're offline
 - **Stop-loss orders**: protect shares you own. A stop sells them if the price falls to your stop, and a **trailing stop** follows the price up and sells if it falls a set percent from its high. Stops last until you cancel them and work while you're offline
+- **Dividends and stock splits**: stocks you hold pay their real dividends as virtual cash, and a split adjusts your shares, orders and alerts by itself
+- **Price alerts** ("tell me when NVDA hits $200" or "moves 5% in a day") and **recurring buys** ("$100 of SPY every Monday"). Both work while you're offline
+- A **net worth chart** over a week, a month or since you started, and **key stats** for every stock: market cap, P/E, volume and the 52-week range
 - A **News** tab with the day's top gainers and losers, the latest market headlines, and a search for any stock's headlines
 - A smart search that finds a stock by ticker or company name, even when it's misspelled
 - **★ Favorites**: star a stock to keep it in a list you can show in one click
@@ -20,10 +23,10 @@ A Minecraft mod for **Fabric and NeoForge** (Minecraft 26.3) that lets players t
 
 This mod is a game. No real money goes in or out, ever:
 
-- It only **reads** prices. All network requests go through one place that allows only GET requests to Finnhub's quote, market-status, symbol-list and news endpoints and Alpaca's snapshot, price-history, news, top-movers, asset-list and clock endpoints. Order, position and account endpoints are refused, and a unit test checks this.
+- It only **reads** prices. All network requests go through one place that allows only GET requests to Finnhub's quote, market-status, symbol-list, company-metrics and news endpoints and Alpaca's snapshot, price-history, news, top-movers, corporate-actions (dividends and splits), asset-list and clock endpoints. Order, position and account endpoints are refused, and a unit test checks this.
 - Use free Alpaca **paper** keys. Even with live brokerage keys, the mod has no code that can place an order.
 - Every trade only changes numbers saved in the world's `accounts.json`. There's no store, no real-money purchase, and no way to cash out. Emeralds are the only in-game item that converts to dollars.
-- Limit orders and stops are virtual too: they wait in `accounts.json` and fill against the same live prices as any other trade. Nothing is ever sent to a broker.
+- Limit orders, stops and recurring buys are virtual too: they wait in `accounts.json` and fill against the same live prices as any other trade. Nothing is ever sent to a broker.
 
 ## Installing
 
@@ -67,6 +70,11 @@ Once the server has a key, every player on it sees live prices. Players never ne
   "allowStopOrders": true,
   "maxStopDays": 0,
   "maxTrailPercent": 50,
+  "dividendsAndSplits": true,
+  "allowPriceAlerts": true,
+  "maxPriceAlerts": 20,
+  "allowRecurringBuys": true,
+  "maxRecurringBuys": 10,
   "emeraldExchange": {
     "enabled": true,
     "dollarsPerEmerald": 50,
@@ -92,6 +100,9 @@ Once the server has a key, every player on it sees live prices. Players never ne
 | `allowStopOrders` | Lets players set stop-losses and trailing stops. Turning it off takes them out of the order menu; stops already open still sell or end. |
 | `maxStopDays` | Longest a stop can stay open, in days (0 to 365). `0` lets stops last until the player cancels them. |
 | `maxTrailPercent` | Widest trailing stop, in percent under the high (1 to 90). The tightest is 1%. |
+| `dividendsAndSplits` | Pays dividends and applies stock splits. Needs Alpaca keys; with only a Finnhub key nothing happens. Only ones that take effect after the world first ran this version count. |
+| `allowPriceAlerts`, `maxPriceAlerts` | Lets players set price alerts, and how many each player can have (1 to 100). |
+| `allowRecurringBuys`, `maxRecurringBuys` | Lets players set up recurring buys, and how many each player can have (1 to 50). Turning it off pauses the ones already set up. |
 | `emeraldExchange.dollarsPerEmerald` | Exchange rate for the emerald bank: dollars per emerald (default 50). Lower it if emeralds become too easy to get. A config from an older version that still has the old default of 100 switches to 50 once, on the first start; any other rate you set is kept. |
 
 Your API keys stay on the server. They are never sent to players.
@@ -117,11 +128,11 @@ All of the mod's items are in the **Stock Market** creative tab.
 
 The **Stock Market** app has five tabs, with a trade ticket on the right that stays open while you browse:
 
-- **Portfolio**: net worth, cash, today's change and the total gain of your stocks (in dollars and percent), how many of your stocks are protected by a stop-loss, and a table of your holdings. The **Stop** column shows each stock's stop (`10% trail` for a trailing stop, `+` when there's more than one); click it to add or change one in the ticket. Hover a row for your average cost.
+- **Portfolio**: net worth, cash, today's change and the total gain of your stocks (in dollars and percent), how many of your stocks are protected by a stop-loss, and a table of your holdings. The **Stop** column shows each stock's stop (`10% trail` for a trailing stop, `+` when there's more than one); click it to add or change one in the ticket. Hover a row for your average cost. Click **Net worth** for a chart of it over **1W**, **1M** or **All**; the same chart shows on the right until you pick a stock.
 - **Market**: search by ticker or company name. Typos and full names are fine: `nvidia`, `NVIDIA Corporation` and `bank of amercia` all work. Click **Browse** to show all stocks, one sector (hover a sector to see what's in it) or one of your lists like **★ Favorites**, then filter by All, ▲ gaining, ▼ falling or Mine. Each stock has a small chart, and the ☆ at the end of its row adds it to ★ Favorites (★ in gold means it's already there). A gold shield before a stock means you have a stop on it. Click **Stock**, **Price** or **Today** in the header to sort high to low, again for low to high, and a third time to turn sorting off. Drag the list (or its scrollbar) to scroll, or use the mouse wheel.
-- **Orders**: your open limit orders and stops, with how far the price is from each one (**now** when it's already there) and when it ends. **All**, **Limits** and **Stops** filter the list. Hover one for details, click it to open the stock in the ticket, or click ✕ to cancel it.
+- **Orders**: your open limit orders and stops, with how far the price is from each one (**now** when it's already there) and when it ends. **All**, **Limits** and **Stops** filter the list, and **Alerts** and **Repeat** show your price alerts and recurring buys. Hover one for details, click it to open the stock in the ticket, or click ✕ to cancel it.
 - **News**: the day's top gainers and losers on the left, and headlines on the right. Click a gainer or loser to read its headlines, or right-click it to open it on the Market tab. To read about any other stock, type its name or ticker in the search bar over the headlines: it's the same smart search as the Market tab, so typos and company names work, and when more than one stock matches, pick one from the list (it stays open so you can check a few). **Market news** goes back to headlines about the whole market. Hover a headline for its summary and click it to open the article in your browser (Minecraft asks first).
-- **Bank**: swap emeralds and dollars, and see your recent activity (hover a row for all of its details).
+- **Bank**: swap emeralds and dollars, see your dividends so far, and see your recent activity (hover a row for all of its details).
 
 ```
  G G G     G = glass pane
@@ -129,7 +140,7 @@ The **Stock Market** app has five tabs, with a trade ticket on the right that st
  I R I     I = iron ingot, R = redstone
 ```
 
-The ticket shows the price, today's open, high, low and previous close, a chart with **1D, 1W, 1M and 1Y** tabs, your position and gain, and Buy, Sell and Sell all buttons. The **In $ / Shares** button sets what you type: `250` in dollar mode buys $250 worth (a part of a share is fine), and in share mode buys 250 shares. The **Market ▾** menu picks **Market** (trade now), **Limit** (wait for your price), **Stop-loss** or **Trailing stop** (see [Limit orders](#limit-orders) and [Stop-loss orders](#stop-loss-orders)). Under your position, a shield line shows your stop on that stock with ✕ to cancel it, or **+ Add stop** when it has none. Click ☆ next to the symbol to add the stock to ★ Favorites. Click the chart to open it in a larger window that you can drag, resize and close; hover it to read the price at any point.
+The ticket shows the price, today's open, high, low and previous close, a chart with **1D, 1W, 1M and 1Y** tabs, your position and gain, and Buy, Sell and Sell all buttons. The **In $ / Shares** button sets what you type: `250` in dollar mode buys $250 worth (a part of a share is fine), and in share mode buys 250 shares. The **Market ▾** menu picks **Market** (trade now), **Limit** (wait for your price), **Stop-loss**, **Trailing stop**, **Price alert** or **Recurring buy** (see [Limit orders](#limit-orders), [Stop-loss orders](#stop-loss-orders) and [Price alerts and recurring buys](#price-alerts-and-recurring-buys)). Click the numbers under the chart to switch between today's prices and **key stats**: market cap, P/E, volume and the 52-week low and high. Hover them for the full list. A dash means the server's data plan doesn't have that number: market cap and P/E come from Finnhub, and today's volume from Alpaca, about 15 minutes behind. Under your position, a shield line shows your stop on that stock with ✕ to cancel it, or **+ Add stop** when it has none. Click ☆ next to the symbol to add the stock to ★ Favorites. Click the chart to open it in a larger window that you can drag, resize and close; hover it to read the price at any point.
 
 Charts use Alpaca's free historical data when the server has Alpaca keys (1D uses 1-minute bars). The small charts in the Market list use Alpaca too: the latest session in 5-minute bars, so they match the big 1D chart, and at night and on weekends they keep showing the last session. With only a Finnhub key (Finnhub's free plan has no history), 1D and the small charts come from prices the server samples every minute, and 1W, 1M and 1Y fill in from one price per day recorded by the server. While the market is open, the last point of the 1D chart and of the small charts is the live price.
 
@@ -176,6 +187,21 @@ A stop-loss protects shares you own: if the price falls to your stop, they sell.
 
 You can also use commands: `/stock stop AAPL all at 150` (until you cancel it), `/stock stop AAPL 5 at 150 for 72h`, `/stock trail NVDA all 10%`, `/stock orders` and `/stock cancel <number|all>`.
 
+## Price alerts and recurring buys
+
+**Price alerts** send you a message and never trade. Pick **Price alert** in the ticket's order menu and type a price (`200`) or a move in one day (`5%`, up or down), then press **Set alert**. Each alert goes off once. If you're offline, the message waits until you next join.
+
+**Recurring buys** spend the same dollar amount on a schedule: every weekday, one day a week, or one day a month. Pick **Recurring buy**, type the dollars, choose how often, and press **Start recurring buy**. It buys a few minutes after the market opens (the next open day when that day is a holiday or weekend), also while you're offline. If you don't have the whole amount in free cash that day, it's skipped and you get a message.
+
+Both are on the Computer and in commands, and show on the **Orders** tab under **Alerts** and **Repeat**.
+
+## Dividends and stock splits
+
+With Alpaca keys, the server looks up dividends and splits for the stocks it tracks every 6 hours.
+
+- **Dividends** are paid as cash when the market opens on the stock's ex-dividend date, for the shares you held before that morning. (Real brokers pay a few weeks later.) They count as profit and show in the Bank tab.
+- **Splits** change your shares when the market opens on the day of the split. What you paid in total stays the same, and limits, stops, trailing stops and alerts move to the new price scale. If the server only allows whole shares, a leftover part of a share is paid in cash.
+
 ## How prices stay fresh
 
 The server tracks the 265 built-in stocks plus your `tickers` and anything players look up.
@@ -203,8 +229,11 @@ Players get new prices every few seconds (`clientSyncIntervalSeconds`). The smal
 | `/stock limit buy\|sell <symbol> <amount> at <price> [for <hours>h]` | Place a limit order, e.g. `/stock limit buy AAPL $500 at 180 for 16h`. Without a time it lasts until the close |
 | `/stock stop <symbol> <shares\|all> at <price> [for <hours>h]` | Set a stop-loss, e.g. `/stock stop AAPL all at 150`. Without a time it lasts until you cancel it |
 | `/stock trail <symbol> <shares\|all> <percent> [for <hours>h]` | Set a trailing stop, e.g. `/stock trail NVDA all 10%` |
+| `/stock stats <symbol>` | Market cap, P/E, volume and the 52-week range |
+| `/stock alert <symbol> <price\|percent>` | Set a price alert, e.g. `/stock alert NVDA 200` or `/stock alert NVDA 5%`. `/stock alert` alone lists yours |
+| `/stock recurring <symbol> <dollars> <schedule>` | Set up a recurring buy, e.g. `/stock recurring SPY 100 monday`, `daily` or `monthly 15`. `/stock recurring` alone lists yours |
 | `/stock orders` | Your open limit orders and stops, with a [cancel] button |
-| `/stock cancel <number\|all>` | Cancel a limit order or stop |
+| `/stock cancel <number\|all>` | Cancel a limit order, stop, alert or recurring buy by its number, or `all` limit orders and stops |
 | `/stock portfolio [player]` | Holdings, value, and profit or loss |
 | `/stock balance` | Cash and net worth |
 | `/stock top` | Leaderboard by net worth |
@@ -225,7 +254,7 @@ Players get new prices every few seconds (`clientSyncIntervalSeconds`). The smal
 - Trades run on the server thread against the cached price, so every fill is atomic. The server checks everything again, whatever the client sends.
 - `OrderService` checks every open limit order and stop once a second: it fills limit orders whose price was reached, moves trailing stops up with new highs, sells stops whose price was reached, and ends the ones that ran out of time. The built-in stock list and sectors are in `common/src/main/resources/com/surilexa/stockmarket/market/catalog.json`.
 - Prices and each player's portfolio are sent to clients with the mod through custom network packets, every few seconds while prices change. The Leaderboard is worked out on the server from every account (at most once every 5 seconds), and for each board only the top 10 plus the asking player's own row are sent.
-- Data is stored in `<world>/data/stockmarket/`: `accounts.json` (including each player's last 50 actions), `prices.json`, `prices-today.json` (today's chart samples), `prices-daily.json` (one price a day for longer charts), `symbols.json` (company names for search) and an append-only `trades.csv`.
+- Data is stored in `<world>/data/stockmarket/`: `accounts.json` (including each player's last 50 actions), `prices.json`, `prices-today.json` (today's chart samples), `prices-daily.json` (one price a day for longer charts), `symbols.json` (company names for search), `net-worth.json` (net worth charts), `corporate-actions.json` (dividends and splits) and an append-only `trades.csv`.
 
 ## Building
 

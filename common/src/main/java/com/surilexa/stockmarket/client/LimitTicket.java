@@ -26,10 +26,14 @@ public final class LimitTicket {
     /** "Sat 3:10 AM": when an order would end, in the dropdown. */
     private static final DateTimeFormatter ENDS = DateTimeFormatter.ofPattern("EEE h:mm a", Locale.US).withZone(ZoneId.systemDefault());
 
-    /** What the ticket's buttons do: trade now, place a limit order, or set a stop on shares you own. */
-    public enum Kind { MARKET, LIMIT, STOP, TRAILING }
+    /**
+     * What the ticket's buttons do: trade now, place a limit order, set a stop on shares you own, set
+     * a price alert, or start a recurring buy.
+     */
+    public enum Kind { MARKET, LIMIT, STOP, TRAILING, ALERT, REPEAT }
 
-    /** The order type the player picked on the ticket. The Phone has no trailing stops and shows plain stops instead. */
+    /** The order type the player picked on the ticket. The Phone has no trailing stops and shows plain stops instead,
+     * and it has no alerts or recurring buys. */
     public static Kind kind = Kind.MARKET;
     /** The order length the player picked, in hours ({@link #UNTIL_CLOSE} for until the market closes). */
     private static int pickedHours = UNTIL_CLOSE;
@@ -56,8 +60,84 @@ public final class LimitTicket {
             case LIMIT -> allowed() ? Kind.LIMIT : Kind.MARKET;
             case STOP -> stopsAllowed() ? Kind.STOP : Kind.MARKET;
             case TRAILING -> stopsAllowed() ? (phone ? Kind.STOP : Kind.TRAILING) : Kind.MARKET;
+            case ALERT -> !phone && alertsAllowed() ? Kind.ALERT : Kind.MARKET;
+            case REPEAT -> !phone && recurringAllowed() ? Kind.REPEAT : Kind.MARKET;
             default -> Kind.MARKET;
         };
+    }
+
+    /** Whether the server allows price alerts (true until the first portfolio arrives). */
+    public static boolean alertsAllowed() {
+        Payloads.Portfolio p = ClientMarketData.portfolio();
+        return p == null || p.priceAlerts();
+    }
+
+    /** Whether the server allows recurring buys (true until the first portfolio arrives). */
+    public static boolean recurringAllowed() {
+        Payloads.Portfolio p = ClientMarketData.portfolio();
+        return p == null || p.recurringBuys();
+    }
+
+    /** The player's price alerts, oldest first. */
+    public static List<Payloads.AlertEntry> alerts() {
+        Payloads.Portfolio p = ClientMarketData.portfolio();
+        return p == null ? List.of() : p.alerts();
+    }
+
+    /** The player's recurring buys, oldest first. */
+    public static List<Payloads.RecurringEntry> recurring() {
+        Payloads.Portfolio p = ClientMarketData.portfolio();
+        return p == null ? List.of() : p.recurring();
+    }
+
+    /** The schedules the ticket offers for recurring buys. The command takes any day of the month. */
+    private static final List<String> SCHEDULES = List.of("daily", "mon", "tue", "wed", "thu", "fri", "month-1", "month-15");
+    private static String pickedSchedule = "mon";
+
+    public static String schedule() {
+        return pickedSchedule;
+    }
+
+    public static int scheduleIndex() {
+        return SCHEDULES.indexOf(pickedSchedule);
+    }
+
+    public static void pickSchedule(int index) {
+        if (index >= 0 && index < SCHEDULES.size()) pickedSchedule = SCHEDULES.get(index);
+    }
+
+    /** "Every weekday", "Every Monday", "Monthly (day 15)". */
+    public static String scheduleLabel(String schedule) {
+        if (schedule.startsWith("month-")) return "Monthly (day " + schedule.substring(6) + ")";
+        return com.surilexa.stockmarket.trade.StopOrders.capitalized(com.surilexa.stockmarket.trade.RecurringBuys.describeSchedule(schedule));
+    }
+
+    /** "Daily", "Mondays", "Day 15": for the narrow column on the Orders tab. */
+    public static String shortSchedule(String schedule) {
+        if (schedule.equals("daily")) return "Daily";
+        if (schedule.startsWith("month-")) return "Day " + schedule.substring(6);
+        return com.surilexa.stockmarket.trade.RecurringBuys.describeSchedule(schedule).substring("every ".length()) + "s";
+    }
+
+    public static List<DropdownMenu.Option> scheduleOptions() {
+        List<DropdownMenu.Option> out = new ArrayList<>();
+        for (String s : SCHEDULES) {
+            out.add(new DropdownMenu.Option(scheduleLabel(s), "", s.startsWith("month-")
+                    ? "Buys on this day each month, or the next day the market is open."
+                    : "Buys a few minutes after the market opens."));
+        }
+        return out;
+    }
+
+    /** "Dec 21", when a recurring buy happens next. */
+    public static String nextDate(long epochMs) {
+        return DateTimeFormatter.ofPattern("MMM d", Locale.US).withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(epochMs));
+    }
+
+    /** How far the price has to move to set off an alert, in percent, or NaN for a move alert or without a price. */
+    public static double alertAway(Payloads.AlertEntry a, Payloads.QuoteEntry q) {
+        if (q == null || q.price() <= 0 || a.price().isEmpty()) return Double.NaN;
+        return (Double.parseDouble(a.price()) - q.price()) / q.price() * 100.0;
     }
 
     /** True when Buy and Sell should place limit orders right now. */
@@ -78,6 +158,8 @@ public final class LimitTicket {
             out.add(Kind.STOP);
             if (!phone) out.add(Kind.TRAILING);
         }
+        if (!phone && alertsAllowed()) out.add(Kind.ALERT);
+        if (!phone && recurringAllowed()) out.add(Kind.REPEAT);
         return out;
     }
 
@@ -88,6 +170,8 @@ public final class LimitTicket {
             case LIMIT -> "Limit";
             case STOP -> "Stop";
             case TRAILING -> "Trail";
+            case ALERT -> "Alert";
+            case REPEAT -> "Repeat";
         };
     }
 
@@ -458,6 +542,10 @@ public final class LimitTicket {
                         + "falls to your stop price. Lasts until you cancel it and works while you're offline.");
                 case TRAILING -> new DropdownMenu.Option("Trailing stop", "follows it up", "A stop that rises with the price: it sells if the stock "
                         + "falls a set percent from its highest price since you placed it. It never moves down.");
+                case ALERT -> new DropdownMenu.Option("Price alert", "just tells you", "Get a message when the stock reaches a price you pick, "
+                        + "or moves a percent in one day. Nothing is bought or sold.");
+                case REPEAT -> new DropdownMenu.Option("Recurring buy", "on a schedule", "Buy the same dollar amount every week, weekday or month. "
+                        + "Works while you're offline.");
             });
         }
         return out;

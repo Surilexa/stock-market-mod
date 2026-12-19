@@ -39,6 +39,8 @@ public class StockMarketFabric implements ModInitializer {
         PayloadTypeRegistry.clientboundPlay().register(Payloads.ChartData.TYPE, Payloads.ChartData.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Payloads.NewsData.TYPE, Payloads.NewsData.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Payloads.Leaderboard.TYPE, Payloads.Leaderboard.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(Payloads.KeyStats.TYPE, Payloads.KeyStats.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(Payloads.WorthData.TYPE, Payloads.WorthData.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Payloads.NewsRequest.TYPE, Payloads.NewsRequest.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Payloads.SearchRequest.TYPE, Payloads.SearchRequest.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Payloads.ChartRequest.TYPE, Payloads.ChartRequest.CODEC);
@@ -50,6 +52,10 @@ public class StockMarketFabric implements ModInitializer {
         PayloadTypeRegistry.serverboundPlay().register(Payloads.CancelOrderRequest.TYPE, Payloads.CancelOrderRequest.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Payloads.WatchRequest.TYPE, Payloads.WatchRequest.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Payloads.LeaderboardRequest.TYPE, Payloads.LeaderboardRequest.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(Payloads.StatsRequest.TYPE, Payloads.StatsRequest.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(Payloads.WorthRequest.TYPE, Payloads.WorthRequest.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(Payloads.AlertRequest.TYPE, Payloads.AlertRequest.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(Payloads.RecurringRequest.TYPE, Payloads.RecurringRequest.CODEC);
 
         // Fabric runs play payload handlers on the server thread.
         ServerPlayNetworking.registerGlobalReceiver(Payloads.TradeRequest.TYPE, (p, ctx) -> MarketSync.handleTrade(ctx.player(), p));
@@ -63,6 +69,10 @@ public class StockMarketFabric implements ModInitializer {
         ServerPlayNetworking.registerGlobalReceiver(Payloads.CancelOrderRequest.TYPE, (p, ctx) -> MarketSync.handleCancelOrder(ctx.player(), p));
         ServerPlayNetworking.registerGlobalReceiver(Payloads.WatchRequest.TYPE, (p, ctx) -> MarketSync.handleWatch(ctx.player(), p));
         ServerPlayNetworking.registerGlobalReceiver(Payloads.LeaderboardRequest.TYPE, (p, ctx) -> MarketSync.handleLeaderboard(ctx.player()));
+        ServerPlayNetworking.registerGlobalReceiver(Payloads.StatsRequest.TYPE, (p, ctx) -> MarketSync.handleStats(ctx.player(), p));
+        ServerPlayNetworking.registerGlobalReceiver(Payloads.WorthRequest.TYPE, (p, ctx) -> MarketSync.handleWorth(ctx.player()));
+        ServerPlayNetworking.registerGlobalReceiver(Payloads.AlertRequest.TYPE, (p, ctx) -> MarketSync.handleAlert(ctx.player(), p));
+        ServerPlayNetworking.registerGlobalReceiver(Payloads.RecurringRequest.TYPE, (p, ctx) -> MarketSync.handleRecurring(ctx.player(), p));
 
         CommandRegistrationCallback.EVENT.register((dispatcher, context, selection) -> StockCommands.register(dispatcher));
         ServerLifecycleEvents.SERVER_STARTING.register(ServerHooks::onServerStarting);

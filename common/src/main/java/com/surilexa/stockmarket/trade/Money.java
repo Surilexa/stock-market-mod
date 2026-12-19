@@ -41,6 +41,18 @@ public final class Money {
         return String.format(Locale.US, "%+.2f%%", rounded);
     }
 
+    /** "2.80T", "45.5M", "980": a big number in four characters or so. "-" for zero. */
+    public static String compact(double v) {
+        if (v <= 0) return "-";
+        String[] units = {"", "K", "M", "B", "T"};
+        int u = 0;
+        while (v >= 999.5 && u < units.length - 1) {
+            v /= 1000;
+            u++;
+        }
+        return String.format(Locale.US, u == 0 || v >= 99.95 ? "%.0f" : v >= 9.995 ? "%.1f" : "%.2f", v) + units[u];
+    }
+
     public static BigDecimal cash(BigDecimal v, RoundingMode mode) {
         return v.setScale(CASH_SCALE, mode);
     }

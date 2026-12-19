@@ -28,10 +28,14 @@ import java.util.concurrent.TimeUnit;
  */
 public final class AccountStore {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
+    private static final Gson COMPACT = new Gson();
     private static AccountStore instance;
 
     private final Path dir;
     private final Map<UUID, Account> accounts = new HashMap<>();
+    /** Net worth over time, in its own file because it grows with every day played. */
+    private final Map<UUID, WorthHistory> worth = new HashMap<>();
+    private boolean worthDirty;
     private final Set<UUID> changedSinceSync = new java.util.HashSet<>();
     private final ExecutorService io = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "StockMarket-Save");
@@ -105,13 +109,44 @@ public final class AccountStore {
 
     public void reset(UUID id) {
         Account removed = accounts.remove(id);
+        if (worth.remove(id) != null) worthDirty = true;
         if (removed != null) {
             getOrCreate(id, removed.name);
         }
         markChanged(id);
     }
 
+    /** Notes a player's net worth now, for their portfolio chart. */
+    public void recordWorth(UUID id, long now, java.math.BigDecimal netWorth) {
+        worthDirty |= worth.computeIfAbsent(id, k -> new WorthHistory()).record(now, netWorth.doubleValue());
+    }
+
+    /** A player's net worth over time, or an empty history. */
+    public WorthHistory worth(UUID id) {
+        return worth.getOrDefault(id, new WorthHistory());
+    }
+
     // -------------------------------------------------------------------------------- persistence
+
+    private Path worthFile() {
+        return dir.resolve("net-worth.json");
+    }
+
+    private void loadWorth() {
+        if (!Files.exists(worthFile())) return;
+        try (Reader reader = Files.newBufferedReader(worthFile())) {
+            Map<UUID, WorthHistory> saved = COMPACT.fromJson(reader, new TypeToken<Map<UUID, WorthHistory>>() {}.getType());
+            if (saved != null) {
+                saved.forEach((id, h) -> {
+                    if (id == null || h == null) return;
+                    h.sanitize();
+                    worth.put(id, h);
+                });
+            }
+        } catch (IOException | RuntimeException e) {
+            StockMarket.LOG.warn("Could not read net worth history; charts start over", e);
+        }
+    }
 
     private Path file() {
         return dir.resolve("accounts.json");
@@ -119,6 +154,7 @@ public final class AccountStore {
 
     private void load() {
         Path file = file();
+        loadWorth();
         if (!Files.exists(file)) return;
         try (Reader reader = Files.newBufferedReader(file)) {
             Map<UUID, Account> saved = GSON.fromJson(reader, new TypeToken<Map<UUID, Account>>() {}.getType());
@@ -143,24 +179,33 @@ public final class AccountStore {
 
     /** Saves in the background if anything changed. Call from the server thread. */
     public void saveIfDirty() {
+        saveWorth();
         if (!dirty) return;
         dirty = false;
         String json = GSON.toJson(accounts);
-        io.execute(() -> write(json));
+        io.execute(() -> write(file(), json));
+    }
+
+    private void saveWorth() {
+        if (!worthDirty) return;
+        worthDirty = false;
+        String json = COMPACT.toJson(worth);
+        io.execute(() -> write(worthFile(), json));
     }
 
     private void saveNow() {
+        saveWorth();
         String json = GSON.toJson(accounts);
         dirty = false;
-        io.execute(() -> write(json));
+        io.execute(() -> write(file(), json));
     }
 
-    private void write(String json) {
+    private void write(Path file, String json) {
         try {
             Files.createDirectories(dir);
-            Path tmp = dir.resolve("accounts.json.tmp");
+            Path tmp = dir.resolve(file.getFileName() + ".tmp");
             Files.writeString(tmp, json, StandardCharsets.UTF_8);
-            Files.move(tmp, file(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException e) {
             StockMarket.LOG.error("Could not save stock market accounts", e);
         }

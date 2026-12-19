@@ -136,7 +136,13 @@ public final class MarketSync {
                 orders,
                 config.allowStopOrders,
                 config.maxStopDays,
-                config.maxTrailPercent));
+                config.maxTrailPercent,
+                account.dividends.toPlainString(),
+                config.allowPriceAlerts,
+                account.alerts.stream().map(a -> new Payloads.AlertEntry(a.id, a.symbol, plain(a.price), a.above, plain(a.percent))).toList(),
+                config.allowRecurringBuys,
+                account.recurring.stream().map(r -> new Payloads.RecurringEntry(r.id, r.symbol, r.dollars.toPlainString(), r.schedule,
+                        r.nextAt)).toList()));
     }
 
     /** A decimal for a packet, or "" for none. */
@@ -285,6 +291,67 @@ public final class MarketSync {
                         request.hours())
                 : com.surilexa.stockmarket.trade.OrderService.placeStop(player, symbol, request.amount(), request.price(),
                         request.hours(), kind == Payloads.KIND_TRAILING_STOP)));
+    }
+
+    public static void handleAlert(ServerPlayer player, Payloads.AlertRequest request) {
+        String symbol = StockConfig.normalizeSymbol(request.symbol());
+        if (symbol == null) {
+            reply(player, TradeResult.fail("Unknown symbol"));
+            return;
+        }
+        withFreshPrice(player, symbol, () -> reply(player,
+                com.surilexa.stockmarket.trade.OrderService.addAlert(player, symbol, request.when())));
+    }
+
+    public static void handleRecurring(ServerPlayer player, Payloads.RecurringRequest request) {
+        String symbol = StockConfig.normalizeSymbol(request.symbol());
+        if (symbol == null) {
+            reply(player, TradeResult.fail("Unknown symbol"));
+            return;
+        }
+        withFreshPrice(player, symbol, () -> reply(player,
+                com.surilexa.stockmarket.trade.OrderService.addRecurring(player, symbol, request.dollars(), request.schedule())));
+    }
+
+    private static final Map<UUID, Long> lastStats = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Map<UUID, Long> lastWorth = new java.util.concurrent.ConcurrentHashMap<>();
+
+    public static void handleStats(ServerPlayer player, Payloads.StatsRequest request) {
+        String symbol = StockConfig.normalizeSymbol(request.symbol());
+        if (symbol == null || !allow(lastStats, player, 250)) return;
+        StockConfig config = StockConfig.get();
+        String note = !config.hasFinnhub() && !config.hasAlpaca() ? "Key stats need a Finnhub or Alpaca key on the server."
+                : !config.hasFinnhub() ? "Market cap and P/E need a Finnhub key on the server."
+                : !config.hasAlpaca() ? "Today's volume needs Alpaca keys on the server." : "";
+        PriceService.getIfRunning().ifPresent(prices -> prices.stats(symbol).whenComplete((s, error) ->
+                player.level().getServer().execute(() -> {
+                    if (error != null || s == null || player.hasDisconnected()) return;
+                    Services.NETWORK.sendToPlayer(player, new Payloads.KeyStats(s.symbol(), s.marketCap(), s.pe(), s.yearHigh(),
+                            s.yearLow(), s.volume(), s.averageVolume(), s.dividendYield(), note));
+                })));
+    }
+
+    /** Most daily points sent for the net worth chart; a longer history is thinned out. */
+    private static final int WORTH_DAYS = 400;
+
+    public static void handleWorth(ServerPlayer player) {
+        if (!allow(lastWorth, player, 1000)) return;
+        // Up to the moment, so a new player's chart has its first point right away.
+        AccountStore.get().recordWorth(player.getUUID(), System.currentTimeMillis(), TradeService.netWorth(TradeService.account(player)));
+        com.surilexa.stockmarket.account.WorthHistory history = AccountStore.get().worth(player.getUUID());
+        List<com.surilexa.stockmarket.account.WorthHistory.Point> recent = history.recent();
+        List<com.surilexa.stockmarket.account.WorthHistory.Point> daily = history.daily(WORTH_DAYS);
+        Services.NETWORK.sendToPlayer(player, new Payloads.WorthData(times(recent), values(recent), times(daily), values(daily)));
+    }
+
+    private static long[] times(List<com.surilexa.stockmarket.account.WorthHistory.Point> points) {
+        return points.stream().mapToLong(p -> p.time() / 1000L).toArray();
+    }
+
+    private static float[] values(List<com.surilexa.stockmarket.account.WorthHistory.Point> points) {
+        float[] out = new float[points.size()];
+        for (int i = 0; i < out.length; i++) out[i] = (float) points.get(i).value();
+        return out;
     }
 
     public static void handleCancelOrder(ServerPlayer player, Payloads.CancelOrderRequest request) {

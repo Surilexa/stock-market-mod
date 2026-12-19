@@ -75,9 +75,26 @@ public class ChartWindow extends FloatingWindow {
             stat(g, font, cx + col * 3, sy, "Last", s.last());
         }
 
+        // Key numbers about the company, when there's room for them and the chart.
+        boolean room = ch >= 150;
+        if (room) {
+            Payloads.KeyStats k = ClientMarketData.stats(symbol);
+            int col = Math.max(60, cw / 4);
+            int ky = sy + 22;
+            text(g, font, cx, ky, "Market cap", k == null ? "..." : k.marketCap() > 0 ? "$" + Money.compact(k.marketCap()) : "-");
+            text(g, font, cx + col, ky, "P/E", k == null ? "..." : k.pe() > 0 ? String.format(Locale.US, "%.1f", k.pe()) : "-");
+            text(g, font, cx + col * 2, ky, "Volume", k == null ? "..." : Money.compact(k.volume() > 0 ? k.volume() : k.averageVolume())
+                    + (k.volume() <= 0 && k.averageVolume() > 0 ? " avg" : ""));
+            text(g, font, cx + col * 3, ky, "52 weeks", k == null ? "..." : k.yearHigh() > 0
+                    ? ChartView.priceLabel((float) k.yearLow()) + "-" + ChartView.priceLabel((float) k.yearHigh()) : "-");
+            if (k != null && mouseX >= cx && mouseX < cx + cw && mouseY >= ky && mouseY < ky + 20) {
+                g.setComponentTooltipForNextFrame(font, KeyStatsTip.lines(k), mouseX, mouseY);
+            }
+        }
+
         String note = ChartView.note(symbol, range);
         int noteH = note.isEmpty() ? 0 : 11;
-        int chartY = sy + 22;
+        int chartY = sy + (room ? 44 : 22);
         int chartH = cy + ch - chartY - noteH;
         if (s.drawable()) {
             ChartView.draw(g, font, cx, chartY, cw, chartH, s, mouseX, mouseY, true);
@@ -91,8 +108,12 @@ public class ChartWindow extends FloatingWindow {
     }
 
     private static void stat(GuiGraphicsExtractor g, Font font, int x, int y, String label, double value) {
+        text(g, font, x, y, label, value > 0 ? Money.usd(value) : "-");
+    }
+
+    private static void text(GuiGraphicsExtractor g, Font font, int x, int y, String label, String value) {
         g.text(font, label, x, y, Theme.DIM, false);
-        g.text(font, value > 0 ? Money.usd(value) : "-", x, y + 10, Theme.LABEL, false);
+        g.text(font, value, x, y + 10, Theme.LABEL, false);
     }
 
     @Override

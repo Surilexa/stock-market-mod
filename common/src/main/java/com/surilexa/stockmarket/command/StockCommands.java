@@ -60,9 +60,21 @@ public final class StockCommands {
     private static final SuggestionProvider<CommandSourceStack> ORDER_IDS = (ctx, builder) -> {
         ServerPlayer player = ctx.getSource().getPlayer();
         List<String> ids = new ArrayList<>(List.of("all"));
-        if (player != null) TradeService.account(player).orders.forEach(o -> ids.add(String.valueOf(o.id)));
+        if (player != null) {
+            Account account = TradeService.account(player);
+            account.orders.forEach(o -> ids.add(String.valueOf(o.id)));
+            account.alerts.forEach(a -> ids.add(String.valueOf(a.id)));
+            account.recurring.forEach(r -> ids.add(String.valueOf(r.id)));
+        }
         return SharedSuggestionProvider.suggest(ids, builder);
     };
+
+    private static final SuggestionProvider<CommandSourceStack> ALERT_DETAILS = (ctx, builder) ->
+            SharedSuggestionProvider.suggest(List.of("200", "5%"), builder);
+    private static final SuggestionProvider<CommandSourceStack> RECURRING_AMOUNTS = (ctx, builder) ->
+            SharedSuggestionProvider.suggest(List.of("25", "100", "500"), builder);
+    private static final SuggestionProvider<CommandSourceStack> SCHEDULES = (ctx, builder) ->
+            SharedSuggestionProvider.suggest(List.of("daily", "monday", "tuesday", "wednesday", "thursday", "friday", "monthly", "monthly 15"), builder);
 
     private StockCommands() {}
 
@@ -106,6 +118,20 @@ public final class StockCommands {
                                 .then(Commands.argument("details", StringArgumentType.greedyString()).suggests(TRAIL_DETAILS)
                                         .executes(ctx -> stop(ctx, true)))))
                 .then(Commands.literal("orders").executes(StockCommands::orders))
+                .then(Commands.literal("stats")
+                        .then(Commands.argument("symbol", StringArgumentType.word()).suggests(SYMBOLS).executes(StockCommands::stats)))
+                .then(Commands.literal("alert").executes(StockCommands::alerts)
+                        .then(Commands.argument("symbol", StringArgumentType.word()).suggests(SYMBOLS)
+                                .then(Commands.argument("when", StringArgumentType.greedyString()).suggests(ALERT_DETAILS)
+                                        .executes(ctx -> withStock(ctx, (p, symbol) -> com.surilexa.stockmarket.trade.OrderService.addAlert(
+                                                p, symbol, StringArgumentType.getString(ctx, "when")))))))
+                .then(Commands.literal("recurring").executes(StockCommands::recurring)
+                        .then(Commands.argument("symbol", StringArgumentType.word()).suggests(SYMBOLS)
+                                .then(Commands.argument("dollars", IntegerArgumentType.integer(1)).suggests(RECURRING_AMOUNTS)
+                                        .then(Commands.argument("schedule", StringArgumentType.greedyString()).suggests(SCHEDULES)
+                                                .executes(ctx -> withStock(ctx, (p, symbol) -> com.surilexa.stockmarket.trade.OrderService.addRecurring(
+                                                        p, symbol, String.valueOf(IntegerArgumentType.getInteger(ctx, "dollars")),
+                                                        StringArgumentType.getString(ctx, "schedule"))))))))
                 .then(Commands.literal("cancel")
                         .then(Commands.argument("order", StringArgumentType.word()).suggests(ORDER_IDS)
                                 .executes(StockCommands::cancel)))
@@ -235,6 +261,14 @@ public final class StockCommands {
         if (StockConfig.get().allowLimitOrders || StockConfig.get().allowStopOrders) {
             line(s, "/stock orders", "your open orders and stops");
             line(s, "/stock cancel <number|all>", "cancel orders and stops");
+        }
+        line(s, "/stock stats <symbol>", "market cap, P/E, volume and the year's high and low");
+        if (StockConfig.get().allowPriceAlerts) {
+            line(s, "/stock alert <symbol> <price|percent>", "a message when it gets there, e.g. 200, or moves that much in a day, e.g. 5%. "
+                    + "/stock alert alone lists yours");
+        }
+        if (StockConfig.get().allowRecurringBuys) {
+            line(s, "/stock recurring <symbol> <dollars> <schedule>", "buys on a schedule: daily, monday, monthly 15. /stock recurring alone lists yours");
         }
         line(s, "/stock portfolio", "your holdings and profit");
         line(s, "/stock top", "richest traders");
@@ -494,6 +528,79 @@ public final class StockCommands {
         }
         line(source, "Cash held for orders", Money.usd(account.heldCash()));
         return account.orders.size();
+    }
+
+    /** Runs a player's request about a stock once its price is known, and reports the result. */
+    private static int withStock(CommandContext<CommandSourceStack> ctx, java.util.function.BiFunction<ServerPlayer, String, TradeResult> action)
+            throws CommandSyntaxException {
+        CommandSourceStack source = ctx.getSource();
+        UUID id = source.getPlayerOrException().getUUID();
+        String symbol = symbol(ctx);
+        if (symbol == null) {
+            source.sendFailure(Component.literal("That isn't a valid ticker symbol"));
+            return 0;
+        }
+        withQuote(source, symbol, q -> {
+            ServerPlayer p = source.getServer().getPlayerList().getPlayer(id);
+            if (p != null) report(source, action.apply(p, symbol));
+        });
+        return 1;
+    }
+
+    private static int alerts(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        Account account = TradeService.account(ctx.getSource().getPlayerOrException());
+        ctx.getSource().sendSystemMessage(header("Your price alerts"));
+        if (account.alerts.isEmpty()) {
+            ctx.getSource().sendSystemMessage(Component.literal("None yet. Try /stock alert NVDA 200, or /stock alert NVDA 5%").withStyle(ChatFormatting.GRAY));
+        }
+        for (Account.PriceAlert a : account.alerts) {
+            cancelRow(ctx.getSource(), a.id, com.surilexa.stockmarket.trade.PriceAlerts.describe(a));
+        }
+        return account.alerts.size();
+    }
+
+    private static int recurring(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        Account account = TradeService.account(ctx.getSource().getPlayerOrException());
+        ctx.getSource().sendSystemMessage(header("Your recurring buys"));
+        if (account.recurring.isEmpty()) {
+            ctx.getSource().sendSystemMessage(Component.literal("None yet. Try /stock recurring SPY 100 monday").withStyle(ChatFormatting.GRAY));
+        }
+        for (Account.RecurringBuy r : account.recurring) {
+            cancelRow(ctx.getSource(), r.id, com.surilexa.stockmarket.trade.RecurringBuys.describe(r) + ", next "
+                    + com.surilexa.stockmarket.market.MarketHours.describeNewYorkDate(r.nextAt));
+        }
+        return account.recurring.size();
+    }
+
+    /** "#4 NVDA rises to $200.00 [cancel]". */
+    private static void cancelRow(CommandSourceStack source, int id, String text) {
+        source.sendSystemMessage(Component.literal("#" + id + " ").withStyle(ChatFormatting.GOLD)
+                .append(Component.literal(text + " ").withStyle(ChatFormatting.WHITE))
+                .append(Component.literal("[cancel]").withStyle(st -> st.withColor(ChatFormatting.YELLOW)
+                        .withClickEvent(new net.minecraft.network.chat.ClickEvent.RunCommand("/stock cancel " + id)))));
+    }
+
+    private static int stats(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        String symbol = symbol(ctx);
+        if (symbol == null) {
+            source.sendFailure(Component.literal("That isn't a valid ticker symbol"));
+            return 0;
+        }
+        withQuote(source, symbol, q -> PriceService.get().stats(symbol).whenComplete((k, error) -> source.getServer().execute(() -> {
+            if (error != null || k == null) {
+                source.sendFailure(Component.literal("No key stats for " + symbol + " right now"));
+                return;
+            }
+            source.sendSystemMessage(header(symbol));
+            source.sendSystemMessage(formatQuote(q));
+            line(source, "Market cap", k.marketCap() > 0 ? "$" + Money.compact(k.marketCap()) : "-");
+            line(source, "P/E", k.pe() > 0 ? String.format(java.util.Locale.US, "%.1f", k.pe()) : "-");
+            line(source, "52-week range", k.yearHigh() > 0 ? Money.usd(k.yearLow()) + " to " + Money.usd(k.yearHigh()) : "-");
+            line(source, "Volume", Money.compact(k.volume()) + " (usually " + Money.compact(k.averageVolume()) + ")");
+            line(source, "Dividend yield", k.dividendYield() > 0 ? String.format(java.util.Locale.US, "%.2f%%", k.dividendYield()) : "-");
+        })));
+        return 1;
     }
 
     private static int cancel(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
