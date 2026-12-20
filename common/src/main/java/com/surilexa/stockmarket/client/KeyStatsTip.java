@@ -2,6 +2,7 @@ package com.surilexa.stockmarket.client;
 
 import com.surilexa.stockmarket.network.Payloads;
 import com.surilexa.stockmarket.trade.Money;
+import com.surilexa.stockmarket.trade.Shorts;
 import net.minecraft.network.chat.Component;
 
 import java.util.ArrayList;
@@ -21,6 +22,9 @@ final class KeyStatsTip {
         add(out, "Volume", Money.compact(k.volume()), "shares traded today, 15 minutes behind");
         add(out, "Average volume", Money.compact(k.averageVolume()), "on a usual day");
         add(out, "Dividend yield", k.dividendYield() > 0 ? String.format(Locale.US, "%.2f%%", k.dividendYield()) : "-", "paid each year");
+        if (ClientMarketData.rules().borrowFees() && ClientMarketData.rules().allowsShorts()) {
+            add(out, "Borrow fee", Shorts.rateText(k.borrowRate()), "a year to sell it short" + (k.hardToBorrow() ? ", hard to borrow" : ""));
+        }
         if (!k.note().isEmpty()) out.add(Component.literal(k.note()).withColor(0xFFD866));
         return out;
     }

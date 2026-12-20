@@ -1,6 +1,7 @@
 package com.surilexa.stockmarket.network;
 
 import com.surilexa.stockmarket.StockMarket;
+import com.surilexa.stockmarket.trade.TradingRules;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -10,8 +11,12 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Every packet the mod sends. Server-to-client packets carry only display data; the server
- * re-checks everything in client-to-server requests before acting on them.
+ * Every packet the mod sends, apart from those of the Competitions app in {@link PodPayloads}.
+ * Server-to-client packets carry only display data; the server re-checks everything in
+ * client-to-server requests before acting on them.
+ *
+ * <p>Requests that trade name the account the player saw on their screen ("" for the main one, or a
+ * pod's number), so nothing happens in the wrong account when a season ends at that moment.
  */
 public final class Payloads {
     /** Order kinds in {@link OrderRequest} and {@link OrderEntry}. */
@@ -56,15 +61,19 @@ public final class Payloads {
     /** Most rows one snapshot carries. */
     public static final int MAX_QUOTES = 500;
 
-    /** All tracked prices plus market status. Sent periodically while prices change. */
-    public record MarketSnapshot(boolean marketOpen, boolean tradingAllowed, String session, String provider,
+    /**
+     * All tracked prices plus market status. Sent periodically while prices change.
+     *
+     * @param extendedHours whether pre-market or after-hours trading is on
+     */
+    public record MarketSnapshot(boolean marketOpen, boolean extendedHours, String session, String provider,
                                  boolean live, String error, List<QuoteEntry> quotes) implements CustomPacketPayload {
         public static final Type<MarketSnapshot> TYPE = id("market_snapshot");
         public static final StreamCodec<FriendlyByteBuf, MarketSnapshot> CODEC = CustomPacketPayload.codec(MarketSnapshot::write, MarketSnapshot::read);
 
         private static MarketSnapshot read(FriendlyByteBuf buf) {
             boolean open = buf.readBoolean();
-            boolean allowed = buf.readBoolean();
+            boolean extended = buf.readBoolean();
             String session = buf.readUtf(64);
             String provider = buf.readUtf(64);
             boolean live = buf.readBoolean();
@@ -73,12 +82,12 @@ public final class Payloads {
             if (n > MAX_QUOTES) throw new IllegalArgumentException("Too many quotes: " + n);
             List<QuoteEntry> quotes = new ArrayList<>(n);
             for (int i = 0; i < n; i++) quotes.add(QuoteEntry.read(buf));
-            return new MarketSnapshot(open, allowed, session, provider, live, error, quotes);
+            return new MarketSnapshot(open, extended, session, provider, live, error, quotes);
         }
 
         private void write(FriendlyByteBuf buf) {
             buf.writeBoolean(marketOpen);
-            buf.writeBoolean(tradingAllowed);
+            buf.writeBoolean(extendedHours);
             buf.writeUtf(session, 64);
             buf.writeUtf(provider, 64);
             buf.writeBoolean(live);
@@ -103,6 +112,42 @@ public final class Payloads {
             buf.writeUtf(symbol, 16);
             buf.writeUtf(shares, 32);
             buf.writeUtf(costBasis, 32);
+        }
+    }
+
+    /** Shares sold short and not bought back yet. {@code rate} is the yearly borrow fee in percent, {@code fees} what it cost so far. */
+    public record ShortEntry(String symbol, String shares, String proceeds, double rate, String fees) {
+        static ShortEntry read(FriendlyByteBuf buf) {
+            return new ShortEntry(buf.readUtf(16), buf.readUtf(32), buf.readUtf(32), buf.readDouble(), buf.readUtf(32));
+        }
+
+        void write(FriendlyByteBuf buf) {
+            buf.writeUtf(symbol, 16);
+            buf.writeUtf(shares, 32);
+            buf.writeUtf(proceeds, 32);
+            buf.writeDouble(rate);
+            buf.writeUtf(fees, 32);
+        }
+    }
+
+    /**
+     * An account the player can trade with. {@code id} is "" for the main account, or the pod's
+     * number for a season account, which also has an end time and the cash it started with.
+     */
+    public record AccountEntry(String id, String name, long endsAt, String startCash) {
+        static AccountEntry read(FriendlyByteBuf buf) {
+            return new AccountEntry(buf.readUtf(16), buf.readUtf(64), buf.readLong(), buf.readUtf(32));
+        }
+
+        void write(FriendlyByteBuf buf) {
+            buf.writeUtf(id, 16);
+            buf.writeUtf(name, 64);
+            buf.writeLong(endsAt);
+            buf.writeUtf(startCash, 32);
+        }
+
+        public boolean isMain() {
+            return id.isEmpty();
         }
     }
 
@@ -206,9 +251,12 @@ public final class Payloads {
         }
     }
 
+    /** Most season accounts in {@link Portfolio#accounts}. */
+    private static final int MAX_ACCOUNTS = 50;
+
     /**
-     * The receiving player's own cash, positions and orders. Amounts are decimal strings so no
-     * precision is lost.
+     * The cash, positions and orders in the account the receiving player is using. Amounts are
+     * decimal strings so no precision is lost.
      *
      * @param stopOrders      whether players may place stops
      * @param maxStopDays     longest a stop may stay open, in days; 0 means until it's cancelled
@@ -216,13 +264,20 @@ public final class Payloads {
      * @param dividends       all dividends received, in dollars (part of the realized profit)
      * @param priceAlerts     whether players may set price alerts
      * @param recurringBuys   whether players may set up recurring buys
+     * @param account         the account all of this is about
+     * @param accounts        every account the player can switch to, the main one first
+     * @param rules           what the account may do
+     * @param dayTradesLeft   day trades left under the day trade rule, or -1 when it doesn't apply
+     * @param borrowFees      all borrow fees paid, in dollars (taken out of the realized profit)
      */
     public record Portfolio(String cash, String realizedProfit, boolean exchangeEnabled, String dollarsPerEmerald,
                             int emeraldsInInventory, boolean fractional, List<Holding> holdings,
                             List<Activity> history, boolean limitOrders, int maxOrderHours,
                             List<OrderEntry> orders, boolean stopOrders, int maxStopDays,
                             int maxTrailPercent, String dividends, boolean priceAlerts, List<AlertEntry> alerts,
-                            boolean recurringBuys, List<RecurringEntry> recurring) implements CustomPacketPayload {
+                            boolean recurringBuys, List<RecurringEntry> recurring, AccountEntry account,
+                            List<AccountEntry> accounts, TradingRules rules, int dayTradesLeft,
+                            List<ShortEntry> shorts, String borrowFees) implements CustomPacketPayload {
         public static final Type<Portfolio> TYPE = id("portfolio");
         public static final StreamCodec<FriendlyByteBuf, Portfolio> CODEC = CustomPacketPayload.codec(Portfolio::write, Portfolio::read);
 
@@ -259,8 +314,20 @@ public final class Payloads {
             if (rn > 200) throw new IllegalArgumentException("Too many recurring buys: " + rn);
             List<RecurringEntry> recurring = new ArrayList<>(rn);
             for (int i = 0; i < rn; i++) recurring.add(RecurringEntry.read(buf));
+            AccountEntry account = AccountEntry.read(buf);
+            int cn = buf.readVarInt();
+            if (cn > MAX_ACCOUNTS) throw new IllegalArgumentException("Too many accounts: " + cn);
+            List<AccountEntry> accounts = new ArrayList<>(cn);
+            for (int i = 0; i < cn; i++) accounts.add(AccountEntry.read(buf));
+            TradingRules rules = new TradingRules(TradingRules.Hours.byId(buf.readVarInt()), buf.readVarInt(), buf.readBoolean(), buf.readBoolean());
+            int dayTrades = buf.readVarInt();
+            int sn = buf.readVarInt();
+            if (sn > MAX_QUOTES) throw new IllegalArgumentException("Too many shorts: " + sn);
+            List<ShortEntry> shorts = new ArrayList<>(sn);
+            for (int i = 0; i < sn; i++) shorts.add(ShortEntry.read(buf));
             return new Portfolio(cash, realized, exchange, rate, emeralds, fractional, holdings, history, limitOrders, maxHours, orders,
-                    stopOrders, maxStopDays, maxTrail, dividends, priceAlerts, alerts, recurringBuys, recurring);
+                    stopOrders, maxStopDays, maxTrail, dividends, priceAlerts, alerts, recurringBuys, recurring, account, accounts, rules,
+                    dayTrades, shorts, buf.readUtf(32));
         }
 
         private void write(FriendlyByteBuf buf) {
@@ -291,6 +358,19 @@ public final class Payloads {
             int rn = Math.min(recurring.size(), 200);
             buf.writeVarInt(rn);
             for (int i = 0; i < rn; i++) recurring.get(i).write(buf);
+            account.write(buf);
+            int cn = Math.min(accounts.size(), MAX_ACCOUNTS);
+            buf.writeVarInt(cn);
+            for (int i = 0; i < cn; i++) accounts.get(i).write(buf);
+            buf.writeVarInt(rules.hours().ordinal());
+            buf.writeVarInt(rules.shortPercent());
+            buf.writeBoolean(rules.borrowFees());
+            buf.writeBoolean(rules.dayTradeLimit());
+            buf.writeVarInt(dayTradesLeft);
+            int sn = Math.min(shorts.size(), MAX_QUOTES);
+            buf.writeVarInt(sn);
+            for (int i = 0; i < sn; i++) shorts.get(i).write(buf);
+            buf.writeUtf(borrowFees, 32);
         }
 
         @Override
@@ -305,7 +385,7 @@ public final class Payloads {
         public static final StreamCodec<FriendlyByteBuf, TradeFeedback> CODEC = CustomPacketPayload.codec(
                 (p, buf) -> {
                     buf.writeBoolean(p.success);
-                    buf.writeUtf(p.message, 512);
+                    buf.writeUtf(p.message.length() <= 512 ? p.message : p.message.substring(0, 509) + "...", 512);
                 },
                 buf -> new TradeFeedback(buf.readBoolean(), buf.readUtf(512)));
 
@@ -440,9 +520,13 @@ public final class Payloads {
     /**
      * Key numbers about a stock; 0 means unknown. {@code note} says what the server would need to
      * fill in the rest, or "".
+     *
+     * @param borrowRate   what borrowing its shares costs a year, in percent
+     * @param hardToBorrow whether that's more than for most stocks
      */
     public record KeyStats(String symbol, double marketCap, double pe, double yearHigh, double yearLow, double volume,
-                           double averageVolume, double dividendYield, String note) implements CustomPacketPayload {
+                           double averageVolume, double dividendYield, String note, double borrowRate, boolean hardToBorrow)
+            implements CustomPacketPayload {
         public static final Type<KeyStats> TYPE = id("key_stats");
         public static final StreamCodec<FriendlyByteBuf, KeyStats> CODEC = CustomPacketPayload.codec(
                 (p, buf) -> {
@@ -455,9 +539,11 @@ public final class Payloads {
                     buf.writeDouble(p.averageVolume);
                     buf.writeDouble(p.dividendYield);
                     buf.writeUtf(p.note, 256);
+                    buf.writeDouble(p.borrowRate);
+                    buf.writeBoolean(p.hardToBorrow);
                 },
                 buf -> new KeyStats(buf.readUtf(16), buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble(),
-                        buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readUtf(256)));
+                        buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readUtf(256), buf.readDouble(), buf.readBoolean()));
 
         @Override
         public Type<KeyStats> type() {
@@ -466,18 +552,22 @@ public final class Payloads {
     }
 
     /**
-     * The player's net worth over time: a point every half hour for about a week, and one a day for
-     * as long as they've played. Times are epoch seconds, oldest first.
+     * An account's net worth over time: a point every half hour for about a week, and one a day for
+     * as long as it's there. Times are epoch seconds, oldest first. {@code account} is as in
+     * {@link AccountEntry}.
      */
-    public record WorthData(long[] recentTimes, float[] recent, long[] dailyTimes, float[] daily) implements CustomPacketPayload {
+    public record WorthData(String account, long[] recentTimes, float[] recent, long[] dailyTimes, float[] daily)
+            implements CustomPacketPayload {
         public static final int MAX_POINTS = 1000;
         public static final Type<WorthData> TYPE = id("worth_data");
         public static final StreamCodec<FriendlyByteBuf, WorthData> CODEC = CustomPacketPayload.codec(
                 (p, buf) -> {
+                    buf.writeUtf(p.account, 16);
                     writePoints(buf, p.recentTimes, p.recent);
                     writePoints(buf, p.dailyTimes, p.daily);
                 },
                 buf -> {
+                    String account = buf.readUtf(16);
                     int n = count(buf);
                     long[] rt = new long[n];
                     float[] rv = new float[n];
@@ -486,7 +576,7 @@ public final class Payloads {
                     long[] dt = new long[d];
                     float[] dv = new float[d];
                     readPoints(buf, dt, dv);
-                    return new WorthData(rt, rv, dt, dv);
+                    return new WorthData(account, rt, rv, dt, dv);
                 });
 
         private static int count(FriendlyByteBuf buf) {
@@ -603,16 +693,20 @@ public final class Payloads {
 
     // ------------------------------------------------------------------------- client -> server
 
-    /** Buy or sell. {@code amount} uses the same syntax as the command ("10", "$500", "all"). */
-    public record TradeRequest(String symbol, boolean buy, String amount) implements CustomPacketPayload {
+    /** What a {@link TradeRequest} does. The order is part of the packet, so only add to the end. */
+    public enum Side { BUY, SELL, SHORT, COVER }
+
+    /** Buy, sell, sell short or cover. {@code amount} uses the same syntax as the command ("10", "$500", "all"). */
+    public record TradeRequest(String account, String symbol, Side side, String amount) implements CustomPacketPayload {
         public static final Type<TradeRequest> TYPE = id("trade_request");
         public static final StreamCodec<FriendlyByteBuf, TradeRequest> CODEC = CustomPacketPayload.codec(
                 (p, buf) -> {
+                    buf.writeUtf(p.account, 16);
                     buf.writeUtf(p.symbol, 16);
-                    buf.writeBoolean(p.buy);
+                    buf.writeEnum(p.side);
                     buf.writeUtf(p.amount, 32);
                 },
-                buf -> new TradeRequest(buf.readUtf(16), buf.readBoolean(), buf.readUtf(32)));
+                buf -> new TradeRequest(buf.readUtf(16), buf.readUtf(16), buf.readEnum(Side.class), buf.readUtf(32)));
 
         @Override
         public Type<TradeRequest> type() {
@@ -696,11 +790,12 @@ public final class Payloads {
      * @param kind  {@link #KIND_LIMIT}, {@link #KIND_STOP} or {@link #KIND_TRAILING_STOP}; stops always sell
      * @param price a limit order's price per share, a stop's stop price, or a trailing stop's percent
      */
-    public record OrderRequest(String symbol, boolean buy, String amount, String price, int hours, int kind)
+    public record OrderRequest(String account, String symbol, boolean buy, String amount, String price, int hours, int kind)
             implements CustomPacketPayload {
         public static final Type<OrderRequest> TYPE = id("order_request");
         public static final StreamCodec<FriendlyByteBuf, OrderRequest> CODEC = CustomPacketPayload.codec(
                 (p, buf) -> {
+                    buf.writeUtf(p.account, 16);
                     buf.writeUtf(p.symbol, 16);
                     buf.writeBoolean(p.buy);
                     buf.writeUtf(p.amount, 32);
@@ -708,8 +803,8 @@ public final class Payloads {
                     buf.writeVarInt(p.hours);
                     buf.writeVarInt(p.kind);
                 },
-                buf -> new OrderRequest(buf.readUtf(16), buf.readBoolean(), buf.readUtf(32), buf.readUtf(32), buf.readVarInt(),
-                        buf.readVarInt()));
+                buf -> new OrderRequest(buf.readUtf(16), buf.readUtf(16), buf.readBoolean(), buf.readUtf(32), buf.readUtf(32),
+                        buf.readVarInt(), buf.readVarInt()));
 
         @Override
         public Type<OrderRequest> type() {
@@ -742,14 +837,15 @@ public final class Payloads {
     }
 
     /** Set a price alert. {@code when} is a price ("200") or a move in one day ("5%"). */
-    public record AlertRequest(String symbol, String when) implements CustomPacketPayload {
+    public record AlertRequest(String account, String symbol, String when) implements CustomPacketPayload {
         public static final Type<AlertRequest> TYPE = id("alert_request");
         public static final StreamCodec<FriendlyByteBuf, AlertRequest> CODEC = CustomPacketPayload.codec(
                 (p, buf) -> {
+                    buf.writeUtf(p.account, 16);
                     buf.writeUtf(p.symbol, 16);
                     buf.writeUtf(p.when, 32);
                 },
-                buf -> new AlertRequest(buf.readUtf(16), buf.readUtf(32)));
+                buf -> new AlertRequest(buf.readUtf(16), buf.readUtf(16), buf.readUtf(32)));
 
         @Override
         public Type<AlertRequest> type() {
@@ -758,15 +854,16 @@ public final class Payloads {
     }
 
     /** Set up a recurring buy of a dollar amount. {@code schedule} is as in {@link RecurringEntry}. */
-    public record RecurringRequest(String symbol, String dollars, String schedule) implements CustomPacketPayload {
+    public record RecurringRequest(String account, String symbol, String dollars, String schedule) implements CustomPacketPayload {
         public static final Type<RecurringRequest> TYPE = id("recurring_request");
         public static final StreamCodec<FriendlyByteBuf, RecurringRequest> CODEC = CustomPacketPayload.codec(
                 (p, buf) -> {
+                    buf.writeUtf(p.account, 16);
                     buf.writeUtf(p.symbol, 16);
                     buf.writeUtf(p.dollars, 32);
                     buf.writeUtf(p.schedule, 16);
                 },
-                buf -> new RecurringRequest(buf.readUtf(16), buf.readUtf(32), buf.readUtf(16)));
+                buf -> new RecurringRequest(buf.readUtf(16), buf.readUtf(16), buf.readUtf(32), buf.readUtf(16)));
 
         @Override
         public Type<RecurringRequest> type() {
@@ -775,10 +872,14 @@ public final class Payloads {
     }
 
     /** Cancel one of your orders, alerts or recurring buys by number, or all orders and stops with -1. */
-    public record CancelOrderRequest(int orderId) implements CustomPacketPayload {
+    public record CancelOrderRequest(String account, int orderId) implements CustomPacketPayload {
         public static final Type<CancelOrderRequest> TYPE = Payloads.id("cancel_order");
         public static final StreamCodec<FriendlyByteBuf, CancelOrderRequest> CODEC = CustomPacketPayload.codec(
-                (p, buf) -> buf.writeVarInt(p.orderId), buf -> new CancelOrderRequest(buf.readVarInt()));
+                (p, buf) -> {
+                    buf.writeUtf(p.account, 16);
+                    buf.writeVarInt(p.orderId);
+                },
+                buf -> new CancelOrderRequest(buf.readUtf(16), buf.readVarInt()));
 
         @Override
         public Type<CancelOrderRequest> type() {
@@ -827,10 +928,6 @@ public final class Payloads {
         }
     }
 
-    /**
-     * One row of the leaderboard. Dollar amounts are plain decimal strings. {@code you} marks the
-     * player who asked.
-     */
     /**
      * One row of a leaderboard. Amounts are decimal strings; {@code percent} is the profit as a
      * percent of what the player put in, or "" when that can't be worked out.

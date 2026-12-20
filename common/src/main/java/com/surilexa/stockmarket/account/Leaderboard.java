@@ -18,7 +18,7 @@ public final class Leaderboard {
 
     /**
      * One player's standing. {@code profit} is what their trading made: gains locked in by selling,
-     * plus the gain on what they still hold. {@code percent} is that profit as a percent of the
+     * plus the gain on what they still hold or are short. {@code percent} is that profit as a percent of the
      * money they put in (starting cash plus emeralds deposited, minus emeralds taken out), or null
      * when they've taken out about everything they put in.
      */
@@ -40,23 +40,13 @@ public final class Leaderboard {
 
     private Leaderboard() {}
 
-    /**
-     * Every account by net worth (cash plus stocks at the latest prices), highest first. A stock with
-     * no price yet counts at what was paid for it.
-     */
+    /** Every account by net worth at the latest prices (see {@link Valuation}), highest first. */
     public static List<Ranked> rank(Map<UUID, Account> accounts, Map<String, Quote> quotes) {
         List<Ranked> out = new ArrayList<>();
         accounts.forEach((id, a) -> {
-            BigDecimal stocks = BigDecimal.ZERO;
-            BigDecimal basis = BigDecimal.ZERO;
-            for (Map.Entry<String, Account.Position> e : a.positions.entrySet()) {
-                Account.Position pos = e.getValue();
-                Quote q = quotes.get(e.getKey());
-                stocks = stocks.add(q != null && q.price() > 0 ? pos.shares.multiply(BigDecimal.valueOf(q.price())) : pos.costBasis);
-                basis = basis.add(pos.costBasis);
-            }
-            BigDecimal net = a.cash.add(stocks).setScale(2, RoundingMode.HALF_UP);
-            BigDecimal profit = a.realizedProfit.add(stocks.subtract(basis)).setScale(2, RoundingMode.HALF_UP);
+            Valuation v = Valuation.of(a, quotes);
+            BigDecimal net = v.netWorth();
+            BigDecimal profit = a.realizedProfit.add(v.unrealized()).setScale(2, RoundingMode.HALF_UP);
             String name = a.name == null || a.name.isBlank() ? "Unknown player" : a.name;
             out.add(new Ranked(id, name, net, profit, percent(net, profit)));
         });

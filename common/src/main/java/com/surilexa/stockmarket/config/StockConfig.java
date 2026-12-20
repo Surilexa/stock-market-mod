@@ -25,6 +25,8 @@ public final class StockConfig {
     public static final int MAX_TICKERS = 100;
     /** Most symbols the server tracks at once: tickers, the built-in catalog, and stocks players own or look up. */
     public static final int MAX_TRACKED = 400;
+    /** The highest short limit. Much more, and an account would be bought out right after opening a short. */
+    public static final int MAX_SHORT_PERCENT = 200;
 
     /**
      * Which defaults this file has been updated for. Files from before a default changed get the
@@ -90,6 +92,20 @@ public final class StockConfig {
     public int maxStopDays = 0;
     /** Widest trailing stop, in percent under the highest price. The tightest is 1%. */
     public int maxTrailPercent = 50;
+
+    /**
+     * Let players sell short: sell borrowed shares and buy them back later, hoping the price falls.
+     * This and the next two options are for main accounts; pods have settings of their own.
+     */
+    public boolean allowShortSelling = true;
+    /** Most a player can be short when they sell short, in percent of their net worth (max 200). */
+    public int maxShortPercent = 100;
+    /** Charge a small fee every night for borrowed shares: about 0.3% a year, or far more for hard-to-borrow stocks. */
+    public boolean shortBorrowFees = true;
+    /** Let players create pods: private competitions with a season account, equal starting cash and an end date. */
+    public boolean allowPods = true;
+    /** Most pods one player can have open or running at a time. */
+    public int maxPodsPerPlayer = 3;
 
     /** Pay real dividends on shares players hold, and adjust shares when a stock splits. Needs Alpaca keys. */
     public boolean dividendsAndSplits = true;
@@ -187,6 +203,8 @@ public final class StockConfig {
         maxTrailPercent = Math.max(1, Math.min(90, maxTrailPercent));
         maxPriceAlerts = Math.max(1, Math.min(100, maxPriceAlerts));
         maxRecurringBuys = Math.max(1, Math.min(50, maxRecurringBuys));
+        maxShortPercent = Math.max(1, Math.min(MAX_SHORT_PERCENT, maxShortPercent));
+        maxPodsPerPlayer = Math.max(1, Math.min(20, maxPodsPerPlayer));
         if (startingBalance == null || startingBalance.signum() < 0) startingBalance = new BigDecimal("10000");
         if (commissionPerTrade == null || commissionPerTrade.signum() < 0) commissionPerTrade = BigDecimal.ZERO;
         if (emeraldExchange == null) emeraldExchange = new EmeraldExchange();

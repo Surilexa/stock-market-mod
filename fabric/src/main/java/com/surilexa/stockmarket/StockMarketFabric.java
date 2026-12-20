@@ -4,6 +4,8 @@ import com.surilexa.stockmarket.command.StockCommands;
 import com.surilexa.stockmarket.content.ModContent;
 import com.surilexa.stockmarket.network.MarketSync;
 import com.surilexa.stockmarket.network.Payloads;
+import com.surilexa.stockmarket.network.PodPayloads;
+import com.surilexa.stockmarket.network.PodSync;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.creativetab.v1.FabricCreativeModeTab;
@@ -41,6 +43,8 @@ public class StockMarketFabric implements ModInitializer {
         PayloadTypeRegistry.clientboundPlay().register(Payloads.Leaderboard.TYPE, Payloads.Leaderboard.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Payloads.KeyStats.TYPE, Payloads.KeyStats.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Payloads.WorthData.TYPE, Payloads.WorthData.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(PodPayloads.PodsData.TYPE, PodPayloads.PodsData.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(PodPayloads.PodPlayers.TYPE, PodPayloads.PodPlayers.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Payloads.NewsRequest.TYPE, Payloads.NewsRequest.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Payloads.SearchRequest.TYPE, Payloads.SearchRequest.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Payloads.ChartRequest.TYPE, Payloads.ChartRequest.CODEC);
@@ -56,6 +60,10 @@ public class StockMarketFabric implements ModInitializer {
         PayloadTypeRegistry.serverboundPlay().register(Payloads.WorthRequest.TYPE, Payloads.WorthRequest.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Payloads.AlertRequest.TYPE, Payloads.AlertRequest.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Payloads.RecurringRequest.TYPE, Payloads.RecurringRequest.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(PodPayloads.PodsRequest.TYPE, PodPayloads.PodsRequest.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(PodPayloads.PodEdit.TYPE, PodPayloads.PodEdit.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(PodPayloads.PodAction.TYPE, PodPayloads.PodAction.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(PodPayloads.PrizeItem.TYPE, PodPayloads.PrizeItem.CODEC);
 
         // Fabric runs play payload handlers on the server thread.
         ServerPlayNetworking.registerGlobalReceiver(Payloads.TradeRequest.TYPE, (p, ctx) -> MarketSync.handleTrade(ctx.player(), p));
@@ -73,6 +81,10 @@ public class StockMarketFabric implements ModInitializer {
         ServerPlayNetworking.registerGlobalReceiver(Payloads.WorthRequest.TYPE, (p, ctx) -> MarketSync.handleWorth(ctx.player()));
         ServerPlayNetworking.registerGlobalReceiver(Payloads.AlertRequest.TYPE, (p, ctx) -> MarketSync.handleAlert(ctx.player(), p));
         ServerPlayNetworking.registerGlobalReceiver(Payloads.RecurringRequest.TYPE, (p, ctx) -> MarketSync.handleRecurring(ctx.player(), p));
+        ServerPlayNetworking.registerGlobalReceiver(PodPayloads.PodsRequest.TYPE, (p, ctx) -> PodSync.handleRequest(ctx.player()));
+        ServerPlayNetworking.registerGlobalReceiver(PodPayloads.PodEdit.TYPE, (p, ctx) -> PodSync.handleEdit(ctx.player(), p));
+        ServerPlayNetworking.registerGlobalReceiver(PodPayloads.PodAction.TYPE, (p, ctx) -> PodSync.handleAction(ctx.player(), p));
+        ServerPlayNetworking.registerGlobalReceiver(PodPayloads.PrizeItem.TYPE, (p, ctx) -> PodSync.handlePrizeItem(ctx.player(), p));
 
         CommandRegistrationCallback.EVENT.register((dispatcher, context, selection) -> StockCommands.register(dispatcher));
         ServerLifecycleEvents.SERVER_STARTING.register(ServerHooks::onServerStarting);

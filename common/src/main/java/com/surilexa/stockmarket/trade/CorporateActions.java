@@ -23,6 +23,8 @@ import java.util.function.Function;
  * <p>News of a dividend or split can arrive after it took effect, so what counts is how many shares
  * the account held when the market opened on the ex-date, not how many it holds now. {@link #mark}
  * notes the shares held just before the first trade of each session; {@link #entitled} reads them.
+ * Shares sold short count as fewer than none: whoever is short pays the dividend, and owes more
+ * shares after a split.
  */
 public final class CorporateActions {
     /** How long share marks and the list of applied actions are kept. Longer than actions are looked up for. */
@@ -33,19 +35,22 @@ public final class CorporateActions {
     /**
      * What one action did to an account.
      *
-     * @param shares    the shares it applied to
-     * @param cash      dollars added: the dividend, or cash for a split's leftover fraction
-     * @param sharesNow shares held afterwards
+     * @param shares    the shares it applied to, negative for shares sold short
+     * @param cash      dollars added: the dividend (negative for a short), or cash for a split's leftover fraction
+     * @param sharesNow shares held afterwards, negative for shares owed
      */
     public record Applied(CorporateAction action, BigDecimal shares, BigDecimal cash, BigDecimal sharesNow) {
         /** "AAPL paid a dividend of $0.26 a share: +$2.60 for your 10 shares." */
         public String message() {
+            boolean owed = shares.signum() < 0;
+            String count = Money.shares(shares.abs()) + (shares.abs().compareTo(BigDecimal.ONE) == 0 ? " share" : " shares");
             if (!action.isSplit()) {
                 return action.symbol() + " paid a " + (action.special() ? "special " : "") + "dividend of $"
-                        + rate(action.rate()) + " a share: " + Money.signedUsd(cash) + " for your " + Money.shares(shares)
-                        + (shares.compareTo(BigDecimal.ONE) == 0 ? " share." : " shares.");
+                        + rate(action.rate()) + " a share: " + Money.signedUsd(cash)
+                        + (owed ? ", because you're short " + count + "." : " for your " + count + ".");
             }
-            return action.symbol() + " had a " + action.splitName() + ". You now have " + Money.shares(sharesNow) + " shares"
+            return action.symbol() + " had a " + action.splitName() + ". You now " + (owed ? "owe " : "have ")
+                    + Money.shares(sharesNow.abs()) + " shares"
                     + (cash.signum() > 0 ? " and " + Money.usd(cash) + " for the leftover fraction" : "")
                     + ". Your orders and alerts were adjusted too.";
         }
@@ -62,9 +67,12 @@ public final class CorporateActions {
                 .putIfAbsent(MarketHours.sessionDate(now), held(account, symbol));
     }
 
+    /** Shares owned, or minus the shares owed for a stock that's short. */
     private static BigDecimal held(Account account, String symbol) {
         Account.Position pos = account.positions.get(symbol);
-        return pos == null ? BigDecimal.ZERO : pos.shares;
+        if (pos != null) return pos.shares;
+        Account.ShortPosition owed = account.shorts.get(symbol);
+        return owed == null ? BigDecimal.ZERO : owed.shares.negate();
     }
 
     /** Shares of {@code symbol} the account held when the market opened on {@code exDate}. */
@@ -104,7 +112,7 @@ public final class CorporateActions {
     }
 
     private static boolean involves(Account account, String symbol) {
-        if (account.positions.containsKey(symbol) || account.shareMarks.containsKey(symbol)) return true;
+        if (account.positions.containsKey(symbol) || account.shorts.containsKey(symbol) || account.shareMarks.containsKey(symbol)) return true;
         return account.orders.stream().anyMatch(o -> o.symbol.equals(symbol))
                 || account.alerts.stream().anyMatch(o -> o.symbol.equals(symbol));
     }
@@ -112,10 +120,14 @@ public final class CorporateActions {
     private static Applied dividend(Account account, CorporateAction a) {
         BigDecimal shares = entitled(account, a.symbol(), a.exDate());
         BigDecimal cash = Money.cash(shares.multiply(a.rate()), RoundingMode.HALF_UP);
-        if (cash.signum() <= 0) return null;
-        account.cash = account.cash.add(cash);
+        if (cash.signum() == 0) return null;
+        // Someone who is short pays it. What their cash can't cover comes out of the money set aside for the short.
+        BigDecimal change = cash.max(account.cash.negate());
+        Account.ShortPosition owed = account.shorts.get(a.symbol());
+        if (owed != null) owed.proceeds = owed.proceeds.add(cash.subtract(change)).max(BigDecimal.ZERO);
+        account.cash = account.cash.add(change);
         // It's money the stock made, so it counts as profit like a sale's gain does.
-        account.realizedProfit = account.realizedProfit.add(cash);
+        account.realizedProfit = account.realizedProfit.add(change);
         account.dividends = account.dividends.add(cash);
         return new Applied(a, shares, cash, held(account, a.symbol()));
     }
@@ -123,6 +135,7 @@ public final class CorporateActions {
     private static Applied split(Account account, CorporateAction a, BigDecimal price, StockConfig config) {
         String symbol = a.symbol();
         BigDecimal old = entitled(account, symbol, a.exDate());
+        if (old.signum() < 0 || account.shorts.containsKey(symbol)) return splitShort(account, a, old, config);
         // Only the shares held at the open split. Shares traded since then were already new ones.
         BigDecimal extra = old.multiply(a.rate().subtract(BigDecimal.ONE));
         BigDecimal exact = held(account, symbol).add(extra).max(BigDecimal.ZERO);
@@ -145,9 +158,29 @@ public final class CorporateActions {
                 account.positions.remove(symbol);
             }
         }
+        afterSplit(account, a, old, config);
+        return old.signum() > 0 ? new Applied(a, old, cash, shares) : null;
+    }
+
+    /** A split for a stock the account is short: it owes the new shares, for the same money set aside. */
+    private static Applied splitShort(Account account, CorporateAction a, BigDecimal old, StockConfig config) {
+        BigDecimal extra = old.multiply(a.rate().subtract(BigDecimal.ONE));
+        BigDecimal owed = Ledger.roundShares(held(account, a.symbol()).add(extra).negate().max(BigDecimal.ZERO), config);
+        if (old.signum() != 0) Shorts.resize(account, a.symbol(), owed);
+        afterSplit(account, a, old, config);
+        return old.signum() != 0 ? new Applied(a, old, BigDecimal.ZERO, owed.negate()) : null;
+    }
+
+    /** Puts the share marks, orders and alerts from before a split on the new scale. */
+    private static void afterSplit(Account account, CorporateAction a, BigDecimal old, StockConfig config) {
+        String symbol = a.symbol();
+        BigDecimal extra = old.multiply(a.rate().subtract(BigDecimal.ONE));
         TreeMap<String, BigDecimal> marks = account.shareMarks.computeIfAbsent(symbol, k -> new TreeMap<>());
         // Marks from later sessions were counted without the split; the one for its own day stays in old shares.
-        marks.tailMap(a.exDate(), false).replaceAll((day, n) -> n.add(extra).max(BigDecimal.ZERO));
+        marks.tailMap(a.exDate(), false).replaceAll((day, n) -> {
+            BigDecimal sum = n.add(extra);
+            return sum.signum() == -old.signum() ? BigDecimal.ZERO : sum; // can't turn shares held into shares owed
+        });
         marks.putIfAbsent(a.exDate(), old);
         adjustOrders(account, a, config);
         for (Account.PriceAlert alert : account.alerts) {
@@ -155,7 +188,6 @@ public final class CorporateActions {
                 alert.price = perShare(alert.price, a);
             }
         }
-        return old.signum() > 0 ? new Applied(a, old, cash, shares) : null;
     }
 
     /** Open orders from before the split keep their meaning: twice the shares at half the price. */

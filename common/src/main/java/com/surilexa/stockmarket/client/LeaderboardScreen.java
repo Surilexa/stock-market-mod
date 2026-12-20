@@ -3,6 +3,7 @@ package com.surilexa.stockmarket.client;
 import com.surilexa.stockmarket.account.Leaderboard;
 import com.surilexa.stockmarket.network.Payloads;
 import com.surilexa.stockmarket.trade.Money;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
@@ -244,12 +245,7 @@ public class LeaderboardScreen extends ComputerScreen {
         boolean hover = mouseX >= x && mouseX < x + w && mouseY >= ry && mouseY < ry + ROW_H;
         if (e.you()) g.fill(x, ry, x + w, ry + ROW_H, Theme.SELECTED);
         else if (hover) g.fill(x, ry, x + w, ry + ROW_H, Theme.HOVER);
-        boolean medal = e.rank() <= 3;
-        int[] medals = Theme.style() == Theme.Style.LIGHT ? MEDALS_ON_LIGHT : MEDALS;
-        int rankColor = medal ? medals[e.rank() - 1] : Theme.LABEL;
-        if (medal) g.fill(x + 1, ry + 1, x + 16, ry + ROW_H - 1, (MEDALS[e.rank() - 1] & 0x00FFFFFF) | 0x40000000);
-        String rank = String.valueOf(e.rank());
-        g.text(font, rank, x + 9 - font.width(rank) / 2, ry + 2, rankColor, false);
+        drawRank(g, font, e.rank(), x, ry);
 
         String you = e.you() ? " (you)" : "";
         int nameW = netRight() - 76 - (x + 22);
@@ -270,6 +266,15 @@ public class LeaderboardScreen extends ComputerScreen {
             tooltip(g, e.name() + ": " + Money.signedUsd(profit) + (e.percent().isEmpty() ? "" : " (" + Money.percent(parse(e.percent()).doubleValue()) + ")")
                     + " from trading, now worth " + Money.usd(net), mouseX, mouseY);
         }
+    }
+
+    /** A place's number at the start of a row, on gold, silver or bronze for the first three. */
+    static void drawRank(GuiGraphicsExtractor g, Font font, int rank, int x, int ry) {
+        boolean medal = rank <= 3;
+        int[] medals = Theme.style() == Theme.Style.LIGHT ? MEDALS_ON_LIGHT : MEDALS;
+        if (medal) g.fill(x + 1, ry + 1, x + 16, ry + ROW_H - 1, (MEDALS[rank - 1] & 0x00FFFFFF) | 0x40000000);
+        String text = String.valueOf(rank);
+        g.text(font, text, x + 9 - font.width(text) / 2, ry + 2, medal ? medals[rank - 1] : Theme.LABEL, false);
     }
 
     private static int signColor(int signum) {

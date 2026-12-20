@@ -35,6 +35,10 @@ public final class Ledger {
     /** {@link #fillBuy} with the cash it may use given: a filling limit order may use what it held. */
     static Fill fillBuy(Account account, String symbol, TradeAmount amount, BigDecimal price, StockConfig config,
                         BigDecimal available) {
+        Account.ShortPosition owed = account.shorts.get(symbol);
+        if (owed != null) {
+            return Fill.fail("You're short " + Money.shares(owed.shares) + " " + symbol + ". Cover them (buy them back) before buying shares to keep");
+        }
         BigDecimal fee = config.commissionPerTrade;
         BigDecimal spendable = available.subtract(fee);
         BigDecimal shares = switch (amount.kind()) {
@@ -83,7 +87,7 @@ public final class Ledger {
                          BigDecimal free) {
         Account.Position pos = account.positions.get(symbol);
         if (pos == null || pos.shares.signum() <= 0) {
-            return Fill.fail("You don't own any " + symbol);
+            return Fill.fail(notOwned(account, symbol));
         }
         free = free.min(pos.shares);
         if (free.signum() <= 0) {
@@ -125,6 +129,13 @@ public final class Ledger {
         account.realizedProfit = account.realizedProfit.add(profit);
         return new Fill(TradeResult.ok("Sold " + Money.shares(shares) + " " + symbol + " at " + Money.usd(price) + " for "
                 + Money.usd(net) + feeNote(fee) + " (" + Money.signedUsd(profit) + "). Cash: " + Money.usd(account.cash)), shares, net);
+    }
+
+    /** "You don't own any AAPL", with a hint for someone who is short it. */
+    static String notOwned(Account account, String symbol) {
+        Account.ShortPosition owed = account.shorts.get(symbol);
+        return "You don't own any " + symbol + (owed == null ? "" : ". You're short " + Money.shares(owed.shares)
+                + "; cover them to close it");
     }
 
     static BigDecimal roundShares(BigDecimal shares, StockConfig config) {

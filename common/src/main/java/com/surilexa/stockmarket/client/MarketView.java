@@ -3,6 +3,7 @@ package com.surilexa.stockmarket.client;
 import com.surilexa.stockmarket.market.Catalog;
 import com.surilexa.stockmarket.network.Payloads;
 import com.surilexa.stockmarket.platform.Services;
+import com.surilexa.stockmarket.trade.Money;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -14,7 +15,8 @@ import java.util.Set;
 
 /**
  * What the market list shows, shared by the Phone and the Computer: a scope (every stock, one
- * sector, or a saved list), a quick filter on top of it (gaining, falling, owned) and a sort.
+ * sector, or a saved list), a quick filter on top of it (gaining, falling, owned) and a sort. Also
+ * what the player has in each stock, with gains and totals.
  */
 public final class MarketView {
     /** Which stocks the list starts from. */
@@ -137,7 +139,7 @@ public final class MarketView {
                 case ALL -> true;
                 case UP -> q.previousClose() > 0 && q.price() > q.previousClose();
                 case DOWN -> q.previousClose() > 0 && q.price() < q.previousClose();
-                case MINE -> ClientMarketData.holding(q.symbol()) != null;
+                case MINE -> stake(q.symbol()) != null;
             };
             if (keep) out.add(q);
         }
@@ -187,61 +189,99 @@ public final class MarketView {
 
     // ------------------------------------------------------------------------- portfolio totals
 
-    /** What the player's stocks are worth, what they paid, and how much they changed today. */
-    public record Totals(BigDecimal value, BigDecimal cost, BigDecimal today) {
+    /** part / whole as a percent rounded to 2 places, so the arrow and the number always agree. */
+    private static double percentOf(BigDecimal part, BigDecimal whole) {
+        if (whole.signum() <= 0) return 0;
+        return part.multiply(BigDecimal.valueOf(100)).divide(whole, 2, RoundingMode.HALF_UP).doubleValue() + 0.0;
+    }
+
+    /**
+     * The player's shares of one stock: shares they own, or shares they owe after selling them short.
+     *
+     * @param basis what they paid for them, or what they sold them short for
+     */
+    public record Stake(String symbol, BigDecimal shares, BigDecimal basis, boolean owed) {
+        public boolean priced() {
+            return ClientMarketData.quote(symbol) != null;
+        }
+
+        /** What the shares are worth now, or cost to buy back. The same as the basis while there's no price. */
+        public BigDecimal value() {
+            return priced() ? shares.multiply(BigDecimal.valueOf(ClientMarketData.quote(symbol).price())).setScale(2, RoundingMode.HALF_UP) : basis;
+        }
+
         public BigDecimal gain() {
-            return value.subtract(cost);
+            return owed ? basis.subtract(value()) : value().subtract(basis);
         }
 
         public double gainPercent() {
-            return percentOf(gain(), cost);
+            return percentOf(gain(), basis);
+        }
+
+        /** Dollars gained or lost since the last close. */
+        public BigDecimal today() {
+            Payloads.QuoteEntry q = ClientMarketData.quote(symbol);
+            if (q == null || q.previousClose() <= 0) return BigDecimal.ZERO;
+            BigDecimal moved = shares.multiply(BigDecimal.valueOf(q.price() - q.previousClose())).setScale(2, RoundingMode.HALF_UP);
+            return owed ? moved.negate() : moved;
+        }
+
+        public BigDecimal averagePrice() {
+            return basis.divide(shares, 2, RoundingMode.HALF_UP);
+        }
+    }
+
+    /** Every stock the player owns, then every stock they're short. */
+    public static List<Stake> stakes() {
+        List<Stake> out = new ArrayList<>();
+        Payloads.Portfolio p = ClientMarketData.portfolio();
+        if (p == null) return out;
+        for (Payloads.Holding h : p.holdings()) out.add(stake(h));
+        for (Payloads.ShortEntry s : p.shorts()) out.add(stake(s));
+        return out;
+    }
+
+    /** What the player owns or owes of {@code symbol}, or null. */
+    public static Stake stake(String symbol) {
+        Payloads.Holding h = ClientMarketData.holding(symbol);
+        if (h != null) return stake(h);
+        Payloads.ShortEntry s = ClientMarketData.shortOf(symbol);
+        return s == null ? null : stake(s);
+    }
+
+    private static Stake stake(Payloads.Holding h) {
+        return new Stake(h.symbol(), new BigDecimal(h.shares()), new BigDecimal(h.costBasis()), false);
+    }
+
+    private static Stake stake(Payloads.ShortEntry s) {
+        return new Stake(s.symbol(), new BigDecimal(s.shares()), new BigDecimal(s.proceeds()), true);
+    }
+
+    /**
+     * All of the player's stocks together, owned and short.
+     *
+     * @param cost   what they paid, plus what they sold short for
+     * @param before what it was all worth at the last close
+     */
+    public record Totals(BigDecimal cost, BigDecimal gain, BigDecimal before, BigDecimal today) {
+        public double gainPercent() {
+            return percentOf(gain, cost);
         }
 
         public double todayPercent() {
-            return percentOf(today, value.subtract(today));
-        }
-
-        /** part / whole as a percent rounded to 2 places, so the arrow and the number always agree. */
-        private static double percentOf(BigDecimal part, BigDecimal whole) {
-            if (whole.signum() <= 0) return 0;
-            return part.multiply(BigDecimal.valueOf(100)).divide(whole, 2, RoundingMode.HALF_UP).doubleValue() + 0.0;
+            return percentOf(today, before);
         }
     }
 
     public static Totals totals() {
-        BigDecimal value = BigDecimal.ZERO;
-        BigDecimal cost = BigDecimal.ZERO;
-        BigDecimal today = BigDecimal.ZERO;
-        Payloads.Portfolio p = ClientMarketData.portfolio();
-        if (p != null) {
-            for (Payloads.Holding h : p.holdings()) {
-                BigDecimal shares = new BigDecimal(h.shares());
-                BigDecimal basis = new BigDecimal(h.costBasis());
-                Payloads.QuoteEntry q = ClientMarketData.quote(h.symbol());
-                cost = cost.add(basis);
-                if (q != null) {
-                    // Rounded per stock, like the rows, so the totals add up to what the rows show.
-                    value = value.add(shares.multiply(BigDecimal.valueOf(q.price())).setScale(2, RoundingMode.HALF_UP));
-                    if (q.previousClose() > 0) {
-                        today = today.add(shares.multiply(BigDecimal.valueOf(q.price() - q.previousClose())).setScale(2, RoundingMode.HALF_UP));
-                    }
-                } else {
-                    value = value.add(basis);
-                }
-            }
+        BigDecimal zero = new BigDecimal("0.00");
+        Totals t = new Totals(zero, zero, zero, zero);
+        // Each stock is rounded first, like the rows, so the totals add up to what the rows show.
+        for (Stake s : stakes()) {
+            BigDecimal before = s.owed() ? s.value().add(s.today()) : s.value().subtract(s.today());
+            t = new Totals(t.cost().add(s.basis()), t.gain().add(s.gain()), t.before().add(before), t.today().add(s.today()));
         }
-        return new Totals(value.setScale(2, RoundingMode.HALF_UP), cost.setScale(2, RoundingMode.HALF_UP), today.setScale(2, RoundingMode.HALF_UP));
-    }
-
-    /** One holding's gain: value now minus what was paid, in dollars and percent. */
-    public static BigDecimal[] gain(Payloads.Holding h) {
-        Payloads.QuoteEntry q = ClientMarketData.quote(h.symbol());
-        BigDecimal basis = new BigDecimal(h.costBasis());
-        if (q == null) return new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO};
-        BigDecimal value = new BigDecimal(h.shares()).multiply(BigDecimal.valueOf(q.price())).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal gain = value.subtract(basis);
-        BigDecimal pct = basis.signum() > 0 ? gain.multiply(BigDecimal.valueOf(100)).divide(basis, 2, RoundingMode.HALF_UP) : BigDecimal.ZERO;
-        return new BigDecimal[]{gain, pct};
+        return t;
     }
 
     // ------------------------------------------------------------------------------ trade input
@@ -258,16 +298,10 @@ public final class MarketView {
 
     /** "About 0.5123 shares" or "About $250.00" for what was typed. */
     public static String estimate(Payloads.QuoteEntry q, String typed, boolean dollars) {
-        String raw = amount(typed, dollars).toLowerCase(java.util.Locale.ROOT).replace(",", "");
-        if (raw.isEmpty() || raw.equals("all") || raw.equals("max") || q.price() <= 0) return "";
-        try {
-            if (raw.startsWith("$")) {
-                BigDecimal d = new BigDecimal(raw.substring(1));
-                return "= " + com.surilexa.stockmarket.trade.Money.shares(d.divide(BigDecimal.valueOf(q.price()), 4, RoundingMode.DOWN)) + " shares";
-            }
-            return "= " + com.surilexa.stockmarket.trade.Money.usd(new BigDecimal(raw).multiply(BigDecimal.valueOf(q.price())));
-        } catch (NumberFormatException | ArithmeticException e) {
-            return "";
-        }
+        String raw = amount(typed, dollars);
+        BigDecimal value = Money.parse(raw);
+        if (value == null || q.price() <= 0) return "";
+        BigDecimal price = BigDecimal.valueOf(q.price());
+        return "= " + (raw.startsWith("$") ? Money.shares(value.divide(price, 4, RoundingMode.DOWN)) + " shares" : Money.usd(value.multiply(price)));
     }
 }

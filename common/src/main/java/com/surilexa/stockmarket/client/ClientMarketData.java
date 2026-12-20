@@ -1,6 +1,9 @@
 package com.surilexa.stockmarket.client;
 
 import com.surilexa.stockmarket.network.Payloads;
+import com.surilexa.stockmarket.network.PodPayloads;
+import com.surilexa.stockmarket.platform.Services;
+import com.surilexa.stockmarket.trade.TradingRules;
 import net.minecraft.client.Minecraft;
 
 import java.math.BigDecimal;
@@ -113,7 +116,7 @@ public final class ClientMarketData {
     }
 
     public static void onWorth(Payloads.WorthData w) {
-        worth = w;
+        if (w.account().equals(accountId())) worth = w;
     }
 
     /** The player's net worth over time, or null until it arrives. Asks for it again every minute while it's shown. */
@@ -169,7 +172,85 @@ public final class ClientMarketData {
     }
 
     public static void onPortfolio(Payloads.Portfolio p) {
+        if (!p.account().id().equals(accountId())) {
+            // The chart is about the account that was in use before.
+            worth = null;
+            worthRequestedAt = 0;
+        }
         portfolio = p;
+    }
+
+    private static PodPayloads.PodsData pods;
+    private static long podsRequestedAt;
+
+    private static List<String> knownPlayers = List.of();
+
+    public static void onPodPlayers(PodPayloads.PodPlayers p) {
+        knownPlayers = p.names();
+    }
+
+    /** Everyone who has played on this server, as of the last time the invite window opened. */
+    static List<String> knownPlayers() {
+        return knownPlayers;
+    }
+
+    public static void onPods(PodPayloads.PodsData p) {
+        pods = p;
+    }
+
+    /** The player's pods, or null until they arrive. The server sends them again whenever something changes. */
+    public static PodPayloads.PodsData pods() {
+        return pods;
+    }
+
+    /** {@link #pods()}, with fresh standings every 5 seconds while something keeps calling this. */
+    public static PodPayloads.PodsData livePods() {
+        long now = System.currentTimeMillis();
+        if (now - podsRequestedAt > 5_000) {
+            podsRequestedAt = now;
+            Services.NETWORK.sendToServer(PodPayloads.PodsRequest.INSTANCE);
+        }
+        return pods;
+    }
+
+    /** How many invitations and rewards are waiting for the player: the number on the Competitions icon. */
+    public static int podNews() {
+        if (pods == null) return 0;
+        return (int) pods.pods().stream().filter(PodPayloads.PodEntry::invited).count() + (pods.parcels().isEmpty() ? 0 : 1);
+    }
+
+    /** The account the player is using: their main one or a season's. Null until it arrives. */
+    public static Payloads.AccountEntry account() {
+        return portfolio == null ? null : portfolio.account();
+    }
+
+    /** What requests call the account in use: "" for the main one. */
+    public static String accountId() {
+        return portfolio == null ? "" : portfolio.account().id();
+    }
+
+    private static final TradingRules NO_RULES = new TradingRules(TradingRules.Hours.REGULAR, 0, false, false);
+
+    /** What the account in use may do. */
+    public static TradingRules rules() {
+        return portfolio == null ? NO_RULES : portfolio.rules();
+    }
+
+    /** Whether the account in use can trade right now. */
+    public static boolean tradingAllowed() {
+        return snapshot != null && rules().canTrade(snapshot.marketOpen(), snapshot.extendedHours()) && !seasonOver();
+    }
+
+    /** True once the season's end time has passed. The account closes when the results are in, seconds later. */
+    public static boolean seasonOver() {
+        return portfolio != null && !portfolio.account().isMain() && System.currentTimeMillis() >= portfolio.account().endsAt();
+    }
+
+    /** Net worth as a percent of what the player is short. Shares are bought back automatically when it gets too low. */
+    public static double shortSafety() {
+        BigDecimal owed = shortValue();
+        return owed.signum() <= 0 ? Double.POSITIVE_INFINITY
+                : netWorth().multiply(BigDecimal.valueOf(100)).divide(owed, 2, java.math.RoundingMode.HALF_UP).doubleValue();
     }
 
     public static void onFeedback(Payloads.TradeFeedback f) {
@@ -178,7 +259,8 @@ public final class ClientMarketData {
         feedbackAt = System.currentTimeMillis();
         // If the screen isn't open, show it above the hotbar instead.
         Minecraft mc = Minecraft.getInstance();
-        if (!(mc.gui.screen() instanceof StockScreen) && !(mc.gui.screen() instanceof PhoneScreen) && mc.player != null) {
+        if (!(mc.gui.screen() instanceof StockScreen) && !(mc.gui.screen() instanceof PhoneScreen)
+                && !(mc.gui.screen() instanceof CompetitionsScreen) && mc.player != null) {
             mc.player.sendOverlayMessage(net.minecraft.network.chat.Component.literal(f.message()));
         }
     }
@@ -199,6 +281,10 @@ public final class ClientMarketData {
         statsRequestedAt.clear();
         worth = null;
         worthRequestedAt = 0;
+        pods = null;
+        knownPlayers = List.of();
+        podsRequestedAt = 0;
+        CompetitionsScreen.forget();
         news.clear();
         newsReceivedAt.clear();
         newsRequestedAt.clear();
@@ -241,11 +327,42 @@ public final class ClientMarketData {
             total = total.add(q != null ? new BigDecimal(h.shares()).multiply(BigDecimal.valueOf(q.price()))
                     : new BigDecimal(h.costBasis()));
         }
+        // A short is worth what was set aside from selling the shares, less what buying them back costs.
+        for (Payloads.ShortEntry s : portfolio.shorts()) total = total.add(new BigDecimal(s.proceeds()));
+        return total.subtract(shortValue());
+    }
+
+    /** Shares of {@code symbol} the player has sold short, or null. */
+    public static Payloads.ShortEntry shortOf(String symbol) {
+        if (portfolio == null) return null;
+        for (Payloads.ShortEntry s : portfolio.shorts()) if (s.symbol().equals(symbol)) return s;
+        return null;
+    }
+
+    /** What it would cost to buy back every share the player is short. */
+    public static BigDecimal shortValue() {
+        BigDecimal total = BigDecimal.ZERO;
+        if (portfolio == null) return total;
+        for (Payloads.ShortEntry s : portfolio.shorts()) {
+            Payloads.QuoteEntry q = bySymbol.get(s.symbol());
+            total = total.add(q != null ? new BigDecimal(s.shares()).multiply(BigDecimal.valueOf(q.price())) : new BigDecimal(s.proceeds()));
+        }
         return total;
+    }
+
+    /** Dollars of stock the player can still sell short: the account's limit, less what they're short now. */
+    public static BigDecimal shortRoom() {
+        return netWorth().multiply(BigDecimal.valueOf(rules().shortPercent())).movePointLeft(2).subtract(shortValue())
+                .setScale(2, java.math.RoundingMode.DOWN).max(BigDecimal.ZERO);
     }
 
     public static String feedback() {
         return System.currentTimeMillis() - feedbackAt < 8000 ? feedback : "";
+    }
+
+    /** When the last message from the server arrived. */
+    public static long feedbackAt() {
+        return feedbackAt;
     }
 
     public static boolean feedbackSuccess() {

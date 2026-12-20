@@ -35,15 +35,10 @@ public final class PriceAlerts {
         if (account.alerts.size() >= config.maxPriceAlerts) {
             return Added.fail("You already have " + account.alerts.size() + " price alerts. Cancel one first");
         }
-        String text = typed == null ? "" : typed.trim().replace("$", "").replace(",", "");
+        String text = typed == null ? "" : typed.trim();
         boolean move = text.endsWith("%");
-        if (move) text = text.substring(0, text.length() - 1).trim();
-        BigDecimal value;
-        try {
-            value = new BigDecimal(text);
-        } catch (NumberFormatException e) {
-            return Added.fail("Enter a price like 200, or a move like 5%");
-        }
+        BigDecimal value = Money.parse(move ? text.substring(0, text.length() - 1) : text);
+        if (value == null) return Added.fail("Enter a price like 200, or a move like 5%");
         Account.PriceAlert alert = new Account.PriceAlert();
         alert.symbol = symbol;
         alert.createdAt = now;

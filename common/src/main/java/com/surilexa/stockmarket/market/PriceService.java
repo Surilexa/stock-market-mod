@@ -75,6 +75,9 @@ public final class PriceService {
     private final NewsService news;
     private final StatsService stats;
     private final CorporateActionFeed corporateActions;
+    private final BorrowList borrowList;
+    /** Set while someone can trade outside regular hours, so prices keep their pace then. */
+    private volatile boolean extendedTrading;
     /** One closing price per symbol per day (yyyy-MM-dd), for week, month and year charts without Alpaca. */
     private final Map<String, java.util.TreeMap<String, Float>> daily = new ConcurrentHashMap<>();
     private static final int MAX_DAILY = 400;
@@ -108,6 +111,7 @@ public final class PriceService {
         this.news = new NewsService(this, executor);
         this.stats = new StatsService(finnhub, alpaca, executor);
         this.corporateActions = new CorporateActionFeed(cacheFile.getParent(), alpaca);
+        this.borrowList = new BorrowList(cacheFile.getParent(), alpaca);
     }
 
     public static PriceService get() {
@@ -145,8 +149,7 @@ public final class PriceService {
         StockConfig config = StockConfig.get();
         if (!config.hasFinnhub() && !config.hasAlpaca()) {
             lastError = "No API key configured";
-            status = new MarketStatus(MarketHours.isRegularSession(), MarketHours.isRegularSession() ? "regular" : "closed",
-                    System.currentTimeMillis());
+            status = MarketHours.clockStatus(System.currentTimeMillis());
             StockMarket.LOG.warn("No market data API key set. Add a Finnhub or Alpaca key to config/stockmarket-server.json; prices will not update.");
             return;
         }
@@ -167,6 +170,13 @@ public final class PriceService {
                 StockMarket.LOG.error("Unexpected error while fetching dividends and splits", e);
             }
         }, 10, 3600, TimeUnit.SECONDS);
+        scheduler.scheduleWithFixedDelay(() -> {
+            try {
+                borrowList.refreshIfStale();
+            } catch (RuntimeException e) {
+                StockMarket.LOG.error("Unexpected error while fetching hard-to-borrow stocks", e);
+            }
+        }, 25, 3600, TimeUnit.SECONDS);
         scheduler.scheduleAtFixedRate(this::sampleSafely, 30, SAMPLE_MINUTES * 60L, TimeUnit.SECONDS);
         // The small charts in the stock list come from Alpaca's bars when the server has Alpaca keys.
         scheduler.scheduleWithFixedDelay(this::refreshLinesSafely, 20, 30, TimeUnit.SECONDS);
@@ -262,7 +272,7 @@ public final class PriceService {
      * minutes on Finnhub's free plan.
      */
     String nextToPoll(long now) {
-        boolean open = status.open();
+        boolean open = status.open() || extendedTrading && status.extended();
         long base = StockConfig.get().pollIntervalSeconds * 1000L;
         java.util.Set<String> hot = hotSymbols(now);
         java.util.Set<String> selected = selectedSymbols(now);
@@ -494,8 +504,7 @@ public final class PriceService {
                     // fall through to the clock-based guess
                 }
             }
-            status = new MarketStatus(MarketHours.isRegularSession(), MarketHours.isRegularSession() ? "regular" : "closed",
-                    System.currentTimeMillis());
+            status = MarketHours.clockStatus(System.currentTimeMillis());
             StockMarket.LOG.debug("Market status check failed, using clock: {}", e.getMessage());
         } catch (RuntimeException e) {
             StockMarket.LOG.error("Unexpected error while checking market status", e);
@@ -615,6 +624,27 @@ public final class PriceService {
         return stats.stats(symbol);
     }
 
+    /** What borrowing this stock's shares costs a year, in percent (see {@link BorrowRates}). */
+    public double borrowRate(String symbol) {
+        Quote q = quotes.get(symbol);
+        return BorrowRates.yearlyPercent(borrowList.status(symbol), q == null ? 0 : q.price(), stats.marketCap(symbol));
+    }
+
+    public boolean easyToBorrow(String symbol) {
+        Quote q = quotes.get(symbol);
+        return BorrowRates.easy(borrowList.status(symbol), q == null ? 0 : q.price(), stats.marketCap(symbol));
+    }
+
+    /** Looks up how big a company is, in the background, for its borrow fee. */
+    public CompletableFuture<Void> loadCompany(String symbol) {
+        return stats.loadCompany(symbol);
+    }
+
+    /** Whether anyone can trade in extended hours now, so prices should stay as fresh as during the day. */
+    public void setExtendedTrading(boolean on) {
+        extendedTrading = on;
+    }
+
     /** Known dividends and splits. */
     public CorporateActionFeed corporateActions() {
         return corporateActions;
@@ -688,6 +718,22 @@ public final class PriceService {
                 track(List.of(symbol));
             }
             return Optional.ofNullable(q != null ? q : quotes.get(symbol));
+        }, scheduler);
+    }
+
+    /** Most stocks {@link #freshAll} looks up one at a time, so it leaves most of Finnhub's limit per minute to the rest. */
+    private static final int FRESH_ONE_BY_ONE = 20;
+
+    /** Brings many prices up to date in the background: those older than {@code maxAgeMs}, the oldest first. */
+    public CompletableFuture<Void> freshAll(Collection<String> symbols, long maxAgeMs) {
+        long now = System.currentTimeMillis();
+        java.util.function.ToLongFunction<String> fetched = s -> quotes.containsKey(s) ? quotes.get(s).fetchedAt() : 0;
+        List<String> old = symbols.stream().distinct().filter(s -> now - fetched.applyAsLong(s) > maxAgeMs)
+                .sorted(java.util.Comparator.comparingLong(fetched)).toList();
+        if (old.isEmpty() || !hasAnyProvider()) return CompletableFuture.completedFuture(null);
+        return CompletableFuture.runAsync(() -> {
+            if (bulk().supportsBatch()) fetchBatch(old);
+            else fetchWithFallback(old.subList(0, Math.min(old.size(), FRESH_ONE_BY_ONE)));
         }, scheduler);
     }
 

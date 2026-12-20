@@ -54,7 +54,7 @@ public final class WorthHistory {
     }
 
     /** Fills in what a damaged save lacks. */
-    void sanitize() {
+    public void sanitize() {
         recent = recent == null ? new ArrayList<>() : new ArrayList<>(recent);
         recent.removeIf(java.util.Objects::isNull);
         daily = daily == null ? new TreeMap<>() : new TreeMap<>(daily);

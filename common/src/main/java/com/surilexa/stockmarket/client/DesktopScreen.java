@@ -14,12 +14,15 @@ import java.math.RoundingMode;
 import java.util.List;
 
 /**
- * What the Computer shows first: a desktop with an icon per app (Stock Market, Leaderboard, News,
- * Bank, Settings), a card with the player's net worth, and the taskbar.
+ * What the Computer shows first: a desktop with an icon per app (Stock Market, Leaderboard,
+ * Competitions, Rewards, News, Bank, Settings), a card with the player's net worth, and the taskbar.
  */
 public class DesktopScreen extends ComputerScreen {
     private static final int CELL_W = 72;
     private static final int CELL_H = 50;
+    /** The kind of the Competitions icon. */
+    private static final int COMPETITIONS = 5;
+    private static final int REWARDS = 6;
 
     private record Icon(String label, String tip, int kind, Runnable open) {}
 
@@ -34,6 +37,9 @@ public class DesktopScreen extends ComputerScreen {
                 new Icon("Stock Market", "Trade real stocks with virtual money", 0, () -> minecraft.gui.setScreen(StockScreen.at(computerPos, null))),
                 new Icon("Leaderboard", "The richest players on this server, and the biggest winners and losers", 1,
                         () -> minecraft.gui.setScreen(new LeaderboardScreen(computerPos))),
+                new Icon("Competitions", "Trade a season against your friends, and win rewards", COMPETITIONS,
+                        () -> minecraft.gui.setScreen(new CompetitionsScreen(computerPos))),
+                new Icon("Rewards", "Items you won in a season, to take out", REWARDS, RewardsScreen::open),
                 new Icon("News", "Today's biggest movers and headlines", 2, () -> minecraft.gui.setScreen(StockScreen.at(computerPos, "news"))),
                 new Icon("Bank", "Your cash, the emerald exchange and recent activity", 3,
                         () -> minecraft.gui.setScreen(StockScreen.at(computerPos, "bank"))),
@@ -76,6 +82,7 @@ public class DesktopScreen extends ComputerScreen {
         int mouseX = menu != null ? -1000 : realMouseX;
         int mouseY = menu != null ? -1000 : realMouseY;
         int hover = iconAt(mouseX, mouseY);
+        ClientMarketData.livePods(); // keeps the number of new invitations up to date
         for (int i = 0; i < icons.size(); i++) {
             Icon icon = icons.get(i);
             int x = iconX(i);
@@ -85,6 +92,8 @@ public class DesktopScreen extends ComputerScreen {
                 g.outline(x, y, CELL_W, CELL_H - 2, Theme.ICON_HOVER_LINE);
             }
             drawIcon(g, icon.kind(), x + (CELL_W - 24) / 2, y + 4);
+            if (icon.kind() == COMPETITIONS) ComputerDesktop.badge(g, font, x + (CELL_W + 24) / 2, y + 2, ClientMarketData.podNews());
+            if (icon.kind() == REWARDS) ComputerDesktop.badge(g, font, x + (CELL_W + 24) / 2, y + 2, RewardsScreen.waiting());
             List<FormattedCharSequence> lines = font.split(Component.literal(icon.label()), CELL_W - 4);
             for (int l = 0; l < lines.size() && l < 2; l++) {
                 FormattedCharSequence line = lines.get(l);
@@ -104,13 +113,20 @@ public class DesktopScreen extends ComputerScreen {
         int x = width - w - 8;
         int y = 8;
         String name = minecraft.player != null ? minecraft.player.getName().getString() : "Trader";
-        g.fill(x - 1, y - 1, x + w + 1, y + 49, Theme.CARD_EDGE);
-        g.fill(x, y, x + w, y + 48, Theme.CARD_BG);
+        boolean season = AccountMenu.inSeason();
+        int h = season ? 61 : 48;
+        g.fill(x - 1, y - 1, x + w + 1, y + h + 1, Theme.CARD_EDGE);
+        g.fill(x, y, x + w, y + h, Theme.CARD_BG);
         g.text(font, font.plainSubstrByWidth("Welcome, " + name, w - 10), x + 6, y + 5, Theme.TEXT, Theme.SHADOW);
         Payloads.Portfolio p = ClientMarketData.portfolio();
         if (p == null) {
             g.text(font, "Loading your account...", x + 6, y + 19, Theme.LABEL, false);
             return;
+        }
+        if (season) {
+            // The numbers below are the season account's, not the main one's.
+            g.text(font, font.plainSubstrByWidth("In " + AccountMenu.label(), w - 10), x + 6, y + 18, Theme.GOLD, false);
+            y += 13;
         }
         g.text(font, "Net worth", x + 6, y + 19, Theme.LABEL, false);
         String net = Money.usd(ClientMarketData.netWorth().setScale(2, RoundingMode.HALF_UP));
@@ -154,6 +170,27 @@ public class DesktopScreen extends ComputerScreen {
                     g.fill(x + 3, y + 9 + i * 2 + i, x + 11, y + 10 + i * 2 + i, 0xFF9A9A9A);
                     g.fill(x + 13, y + 9 + i * 2 + i, x + 21, y + 10 + i * 2 + i, 0xFF9A9A9A);
                 }
+            }
+            case COMPETITIONS -> {
+                // A gold cup with two handles on a wooden stand.
+                g.outline(x + 2, y + 3, 20, 8, 0xFFD9A520);
+                g.fill(x + 6, y + 1, x + 18, y + 11, 0xFFFFCC44);
+                g.fill(x + 7, y + 11, x + 17, y + 13, 0xFFFFCC44);
+                g.fill(x + 9, y + 13, x + 15, y + 15, 0xFFD9A520);
+                g.fill(x + 8, y + 3, x + 10, y + 11, 0xFFFFE9A0);
+                g.fill(x + 11, y + 15, x + 13, y + 19, 0xFFB98A16);
+                g.fill(x + 7, y + 19, x + 17, y + 21, 0xFF8A5A2B);
+                g.fill(x + 5, y + 21, x + 19, y + 23, 0xFF6B431D);
+            }
+            case REWARDS -> {
+                // A red present with a gold ribbon and a bow.
+                g.outline(x + 5, y + 1, 7, 6, 0xFFFFCC44);
+                g.outline(x + 12, y + 1, 7, 6, 0xFFFFCC44);
+                g.fill(x + 1, y + 6, x + 23, y + 11, 0xFFE8505C);
+                g.fill(x + 2, y + 11, x + 22, y + 23, 0xFFC7323F);
+                g.fill(x + 2, y + 11, x + 22, y + 12, 0xFF94222D);
+                g.fill(x + 10, y + 6, x + 14, y + 23, 0xFFFFCC44);
+                g.fill(x + 10, y + 6, x + 11, y + 23, 0xFFFFE9A0);
             }
             case 4 -> {
                 // A gear, with a soft shadow so it shows on any sky.

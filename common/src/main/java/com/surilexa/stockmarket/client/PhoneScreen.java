@@ -5,6 +5,7 @@ import com.surilexa.stockmarket.market.Catalog;
 import com.surilexa.stockmarket.network.Payloads;
 import com.surilexa.stockmarket.platform.Services;
 import com.surilexa.stockmarket.trade.Money;
+import com.surilexa.stockmarket.trade.TradingRules;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
@@ -75,6 +76,7 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
     private EditBox searchBox;
     private Button searchButton;
     private Button scopeButton;
+    private Button rewardsButton;
     private final List<Button> filterButtons = new ArrayList<>();
     private Button ordersButton;
     private Button backButton;
@@ -83,6 +85,9 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
     private Button buyButton;
     private Button sellButton;
     private Button stopAllButton;
+    /** What Buy and Sell do, as their labels say. Kept together, so a tap never does anything else. */
+    private Payloads.Side buySide = Payloads.Side.BUY;
+    private Payloads.Side sellSide = Payloads.Side.SELL;
     private EditBox amountBox;
     private EditBox limitBox;
     private Button durationButton;
@@ -117,7 +122,11 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
         // List page: what to browse, search, quick filters and the orders page.
         scopeButton = addRenderableWidget(Button.builder(Component.literal(""), b -> show(Page.BROWSE))
                 .tooltip(Tooltip.create(Component.literal("Browse by sector (Tech, Games, Funds...) or open a saved list")))
-                .bounds(x, top + 17, 84, 14).build());
+                .bounds(x, top + 17, 74, 14).build());
+        // A present is drawn on it.
+        rewardsButton = addRenderableWidget(Button.builder(Component.literal(""), b -> RewardsScreen.open())
+                .tooltip(Tooltip.create(Component.literal("Rewards: items you won in a season, to take out")))
+                .bounds(x + 76, top + 17, 14, 14).build());
         searchBox = addRenderableWidget(new EditBox(font, x, top + 33, inner - 24, 14, Component.translatable("screen.stockmarket.search")));
         searchBox.setMaxLength(100);
         searchBox.setHint(Component.translatable("screen.stockmarket.search_hint"));
@@ -164,9 +173,9 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
                 toggleMenu(b, LimitTicket.durationOptions(), LimitTicket.durationIndex(), LimitTicket::pickDuration);
             }
         }).bounds(x + 90, top + 155, inner - 90, 16).build());
-        buyButton = addRenderableWidget(Button.builder(Component.translatable("screen.stockmarket.buy"), b -> trade(true))
+        buyButton = addRenderableWidget(Button.builder(Component.translatable("screen.stockmarket.buy"), b -> trade(buySide))
                 .bounds(x, top + 175, inner / 2 - 2, 18).build());
-        sellButton = addRenderableWidget(Button.builder(Component.translatable("screen.stockmarket.sell"), b -> trade(false))
+        sellButton = addRenderableWidget(Button.builder(Component.translatable("screen.stockmarket.sell"), b -> trade(sellSide))
                 .bounds(x + inner / 2 + 2, top + 175, inner / 2 - 2, 18).build());
         // In Stop-loss mode Buy steps aside: Sell becomes Set stop, and Stop all protects every free share.
         stopAllButton = addRenderableWidget(Button.builder(Component.translatable("screen.stockmarket.stop_all"), b -> placeStop("all"))
@@ -248,11 +257,12 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
         String stop = LimitTicket.stopText(limitBox.getValue());
         if (selected == null || stop.isEmpty() || shares.isEmpty()) return;
         String sent = shares.equals("all") ? "all" : MarketView.amount(shares, false);
-        Services.NETWORK.sendToServer(new Payloads.OrderRequest(selected, false, sent, stop, LimitTicket.stopHours(), Payloads.KIND_STOP));
+        Services.NETWORK.sendToServer(new Payloads.OrderRequest(ClientMarketData.accountId(), selected, false, sent, stop,
+                LimitTicket.stopHours(), Payloads.KIND_STOP));
     }
 
     /** Trades now, places a limit order in Limit mode, or sets a stop in Stop-loss mode. */
-    private void trade(boolean buy) {
+    private void trade(Payloads.Side side) {
         String amount = amountBox.getValue().trim();
         if (selected == null || amount.isEmpty()) return;
         if (LimitTicket.isStop(LimitTicket.current(true))) {
@@ -263,9 +273,10 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
         if (LimitTicket.active()) {
             String limit = LimitTicket.limitText(limitBox.getValue());
             if (limit.isEmpty()) return;
-            Services.NETWORK.sendToServer(new Payloads.OrderRequest(selected, buy, sent, limit, LimitTicket.hours(), Payloads.KIND_LIMIT));
+            Services.NETWORK.sendToServer(new Payloads.OrderRequest(ClientMarketData.accountId(), selected, side == Payloads.Side.BUY, sent, limit,
+                    LimitTicket.hours(), Payloads.KIND_LIMIT));
         } else {
-            Services.NETWORK.sendToServer(new Payloads.TradeRequest(selected, buy, sent));
+            Services.NETWORK.sendToServer(new Payloads.TradeRequest(ClientMarketData.accountId(), selected, side, sent));
         }
     }
 
@@ -301,8 +312,8 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
     private void updateWidgets() {
         boolean list = page == Page.LIST;
         boolean stock = page == Page.STOCK;
-        scopeButton.visible = searchBox.visible = searchButton.visible = ordersButton.visible = list;
-        scopeButton.setMessage(Component.literal(ellipsize(view.scopeLabel(), 66) + " \u25BE"));
+        scopeButton.visible = rewardsButton.visible = searchBox.visible = searchButton.visible = ordersButton.visible = list;
+        scopeButton.setMessage(Component.literal(ellipsize(view.scopeLabel(), 56) + " \u25BE"));
         searchButton.active = !searchBox.getValue().isBlank();
         for (int i = 0; i < filterButtons.size(); i++) {
             filterButtons.get(i).visible = list;
@@ -350,21 +361,34 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
         buyButton.visible = stock && !stop;
         stopAllButton.visible = stock && stop;
         sellButton.setX(stop ? x : x + inner / 2 + 2);
-        sellButton.setMessage(Component.translatable(stop ? "screen.stockmarket.set_stop" : "screen.stockmarket.sell"));
+        // Trading now, a stock the player doesn't own can be sold short, and one they're short can be bought back.
+        MarketView.Stake stake = selected == null ? null : MarketView.stake(selected);
+        boolean now = kind == LimitTicket.Kind.MARKET;
+        boolean owed = now && stake != null && stake.owed();
+        boolean canShort = ClientMarketData.rules().allowsShorts();
+        boolean offerShort = now && stake == null && canShort;
+        buySide = owed ? Payloads.Side.SHORT : Payloads.Side.BUY;
+        sellSide = owed ? Payloads.Side.COVER : offerShort ? Payloads.Side.SHORT : Payloads.Side.SELL;
+        buyButton.setMessage(Component.translatable(owed ? "screen.stockmarket.short" : "screen.stockmarket.buy"));
+        sellButton.setMessage(Component.translatable(stop ? "screen.stockmarket.set_stop" : owed ? "screen.stockmarket.cover"
+                : offerShort ? "screen.stockmarket.short" : "screen.stockmarket.sell"));
         limitBox.visible = durationButton.visible = stock && (limit || stop);
         if (menu != null && !menu.anchorShown()) menu = null;
         Payloads.MarketSnapshot snap = ClientMarketData.snapshot();
-        boolean canTrade = snap != null && (limit || stop || snap.tradingAllowed()) && quote != null;
+        boolean canTrade = snap != null && (limit || stop || ClientMarketData.tradingAllowed()) && quote != null && !ClientMarketData.seasonOver();
         boolean hasAmount = !amountBox.getValue().isBlank();
         boolean hasLimit = stop ? LimitTicket.stopProblem(kind, limitBox.getValue(), quote) == null
                 : !limit || !LimitTicket.limitText(limitBox.getValue()).isEmpty();
-        boolean owns = selected != null && ClientMarketData.holding(selected) != null;
+        boolean owns = stake != null && !stake.owed();
         // A stop needs shares that no other order holds yet.
         String blocked = stop ? LimitTicket.stopBlocked(selected) : null;
-        buyButton.active = canTrade && hasAmount && hasLimit;
-        sellButton.active = canTrade && hasAmount && hasLimit && owns && blocked == null;
+        buyButton.active = canTrade && hasAmount && hasLimit && (owed ? canShort : stake == null || owns);
+        sellButton.active = canTrade && hasAmount && hasLimit && (owns || owed || offerShort) && blocked == null;
         stopAllButton.active = canTrade && hasLimit && owns && blocked == null;
-        String stopTip = stop && blocked != null ? blocked : null;
+        String stopTip = stop && blocked != null ? blocked
+                : owed ? "Buy back shares you owe. Type all to buy back every one."
+                : offerShort ? "Sell borrowed shares now and buy them back later. You gain if the price falls and lose if it rises. You can short up to "
+                + Money.usd(ClientMarketData.shortRoom()) + " more." : null;
         if (!java.util.Objects.equals(stopTip, shownStopTip)) {
             shownStopTip = stopTip;
             Tooltip tip = stopTip == null ? null : Tooltip.create(Component.literal(stopTip));
@@ -373,7 +397,7 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
         }
     }
 
-    /** The tooltip on Set stop and Stop all, so it's only rebuilt when it changes. */
+    /** The tooltip on the right button (and Stop all), so it's only rebuilt when it changes. */
     private String shownStopTip;
 
     private int listTop() {
@@ -423,26 +447,51 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
         } else if (page == Page.LIST && view.filter == MarketView.Filter.MINE) {
             // Your whole portfolio's gain, not just one stock's.
             MarketView.Totals t = MarketView.totals();
-            String text = "Total gain " + Money.signedUsd(t.gain()) + " (" + Money.percent(t.gainPercent()) + ")";
-            g.text(font, font.plainSubstrByWidth(text, W - 24), left + 12, fy, t.gain().signum() >= 0 ? GREEN : RED);
+            drawFooter(g, "Total gain " + Money.signedUsd(t.gain()) + " (" + Money.percent(t.gainPercent()) + ")", t.gain().signum() >= 0 ? GREEN : RED,
+                    fy, mouseX, mouseY);
         } else if (page == Page.ORDERS && LimitTicket.heldCash().signum() > 0) {
-            g.text(font, ellipsize("Held for orders " + Money.usd(LimitTicket.heldCash()), W - 24), left + 12, fy, GRAY);
+            drawFooter(g, "Held for orders " + Money.usd(LimitTicket.heldCash()), GRAY, fy, mouseX, mouseY);
         } else if (LimitTicket.heldCash().signum() > 0) {
             // Cash held for limit buys can't be spent, so show what's free.
-            g.text(font, ellipsize("Free cash " + Money.usd(LimitTicket.freeCash()), W - 24), left + 12, fy, GRAY);
+            drawFooter(g, "Free cash " + Money.usd(LimitTicket.freeCash()), GRAY, fy, mouseX, mouseY);
         } else {
-            g.text(font, "Cash " + Money.usd(ClientMarketData.cash()), left + 12, fy, GRAY);
+            drawFooter(g, "Cash " + Money.usd(ClientMarketData.cash()), GRAY, fy, mouseX, mouseY);
         }
         drawScrollbar(g, listArea(), mouseX, mouseY);
         super.extractRenderState(g, mouseX, mouseY, partial);
+        if (rewardsButton.visible) {
+            ComputerDesktop.giftIcon(g, rewardsButton.getX() + 2, rewardsButton.getY() + 2);
+            ComputerDesktop.badge(g, font, rewardsButton.getX() + 12, rewardsButton.getY() - 5, RewardsScreen.waiting());
+        }
         if (menu != null) menu.draw(g, font, realMouseX, realMouseY);
+    }
+
+    /** The line at the bottom. Players with a season also see which account it's about, and can tap that to switch. */
+    private void drawFooter(GuiGraphicsExtractor g, String text, int color, int y, int mouseX, int mouseY) {
+        int x = left + 12;
+        int w = W - 24;
+        if (AccountMenu.hasChoice()) {
+            String arrow = " \u25BE";
+            String name = ellipsize(AccountMenu.inSeason() ? AccountMenu.label() : "Main", Math.max(36, w - font.width(text) - 8 - font.width(arrow))) + arrow;
+            int nameW = font.width(name);
+            int nx = x + w - nameW;
+            boolean over = mouseX >= nx - 2 && mouseX < x + w + 2 && mouseY >= y - 3 && mouseY < y + 11;
+            g.text(font, name, nx, y, over ? WHITE : AccountMenu.inSeason() ? GOLD : AQUA);
+            hits.add(new Hit(nx - 2, y - 3, x + w + 2, y + 11, () -> menu = AccountMenu.open(nx - 2, y - 3, nameW + 4, 14, null, font, width, height)));
+            if (over) g.setTooltipForNextFrame(font.split(Component.literal(AccountMenu.tip()), 170), mouseX, mouseY);
+            w -= nameW + 6;
+        }
+        g.text(font, ellipsize(text, w), x, y, color);
     }
 
     private void drawStatus(GuiGraphicsExtractor g) {
         Payloads.MarketSnapshot snap = ClientMarketData.snapshot();
+        // Only season accounts with extended hours can trade before the open and after the close.
+        boolean extended = snap != null && snap.extendedHours() && ClientMarketData.rules().hours() == TradingRules.Hours.EXTENDED;
         String status = snap == null ? Component.translatable("screen.stockmarket.waiting").getString()
-                : snap.marketOpen() ? "OPEN" : "CLOSED";
-        int statusColor = snap == null ? GRAY : snap.marketOpen() ? GREEN : RED;
+                : snap.marketOpen() ? "OPEN" : extended ? Component.translatable(snap.session().startsWith("pre") ? "screen.stockmarket.pre_market"
+                : "screen.stockmarket.after_hours").getString() : "CLOSED";
+        int statusColor = snap == null ? GRAY : snap.marketOpen() ? GREEN : extended ? GOLD : RED;
         g.text(font, status, left + W - 12 - font.width(status), top + 20, statusColor);
     }
 
@@ -459,7 +508,7 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
             // Today's change across everything the player owns.
             MarketView.Totals t = MarketView.totals();
             String today = "Today " + Money.signedUsd(t.today());
-            g.text(font, font.plainSubstrByWidth(today, w - 88), left + W - 12 - Math.min(font.width(today), w - 88), top + 20,
+            g.text(font, font.plainSubstrByWidth(today, w - 94), left + W - 12 - Math.min(font.width(today), w - 94), top + 20,
                     t.today().signum() >= 0 ? GREEN : RED);
         } else {
             drawStatus(g);
@@ -491,21 +540,22 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
             shownSymbols.add(q.symbol());
             boolean hover = mouseX >= x - 2 && mouseX < x + w + 2 && mouseY >= ry && mouseY < ry + ROW_H;
             if (hover) g.fill(x - 2, ry, x + w + 2, ry + ROW_H, HOVER);
-            Payloads.Holding h = ClientMarketData.holding(q.symbol());
+            MarketView.Stake h = MarketView.stake(q.symbol());
             if (mine && h != null) {
-                // How many shares, and how much the player has made or lost on them.
-                BigDecimal[] gain = MarketView.gain(h);
-                int color = gain[0].signum() >= 0 ? GREEN : RED;
+                // How many shares, and how much the player has made or lost on them. Shares they owe
+                // after selling short show as a negative number.
+                int color = h.gain().signum() >= 0 ? GREEN : RED;
+                BigDecimal pct = BigDecimal.valueOf(h.gainPercent()).setScale(1, RoundingMode.HALF_UP);
                 g.text(font, q.symbol(), x, ry + 3, AQUA);
-                right(g, Money.shares(new BigDecimal(h.shares())), x + 70, ry + 3, WHITE);
-                right(g, Money.signedUsd(gain[0]), x + 122, ry + 3, color);
-                right(g, (gain[1].signum() >= 0 ? "+" : "") + gain[1].setScale(1, RoundingMode.HALF_UP).toPlainString() + "%", x + w, ry + 3, color);
+                right(g, (h.owed() ? "-" : "") + Money.shares(h.shares()), x + 70, ry + 3, h.owed() ? GOLD : WHITE);
+                right(g, Money.signedUsd(h.gain()), x + 122, ry + 3, color);
+                right(g, (pct.signum() >= 0 ? "+" : "") + pct.toPlainString() + "%", x + w, ry + 3, color);
                 if (hover) {
-                    BigDecimal value = new BigDecimal(h.shares()).multiply(BigDecimal.valueOf(q.price())).setScale(2, RoundingMode.HALF_UP);
-                    g.setTooltipForNextFrame(font, Component.literal("Worth " + Money.usd(value) + " at " + Money.usd(q.price())), mouseX, mouseY);
+                    g.setTooltipForNextFrame(font, Component.literal((h.owed() ? "Short: costs " + Money.usd(h.value()) + " to buy back"
+                            : "Worth " + Money.usd(h.value())) + " at " + Money.usd(q.price())), mouseX, mouseY);
                 }
             } else {
-                if (h != null) g.fill(x - 1, ry + 5, x + 2, ry + 8, ACCENT);
+                if (h != null) g.fill(x - 1, ry + 5, x + 2, ry + 8, h.owed() ? RED : ACCENT);
                 g.text(font, q.symbol(), x + 4, ry + 3, WHITE);
                 int mark = x + 6 + font.width(q.symbol());
                 if (SavedLists.isFavorite(q.symbol())) {
@@ -552,17 +602,16 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
                     x, top + 60, change >= 0 ? GREEN : RED);
         }
         g.fill(left + 10, top + 72, left + W - 10, top + 73, EDGE);
-        Payloads.Holding h = ClientMarketData.holding(selected);
+        MarketView.Stake h = MarketView.stake(selected);
+        boolean owns = h != null && !h.owed();
         if (h != null) {
-            BigDecimal shares = new BigDecimal(h.shares());
-            BigDecimal basis = new BigDecimal(h.costBasis());
-            BigDecimal value = shares.multiply(BigDecimal.valueOf(q.price())).setScale(2, RoundingMode.HALF_UP);
-            BigDecimal[] gain = MarketView.gain(h);
-            g.text(font, "You own " + Money.shares(shares) + (shares.compareTo(BigDecimal.ONE) == 0 ? " share" : " shares"),
+            g.text(font, (owns ? "You own " : "You're short ") + Money.shares(h.shares()) + (h.shares().compareTo(BigDecimal.ONE) == 0 ? " share" : " shares"),
                     x, top + 78, WHITE);
-            g.text(font, "Paid " + Money.usd(basis) + ", worth " + Money.usd(value), x, top + 89, GRAY);
-            g.text(font, "Your gain " + Money.signedUsd(gain[0]) + " (" + Money.percent(gain[1].doubleValue()) + ")",
-                    x, top + 100, gain[0].signum() >= 0 ? GREEN : RED);
+            String costLine = (owns ? "Paid " : "Sold for ") + Money.usd(h.basis()) + (owns ? ", worth " : ", owe ") + Money.usd(h.value());
+            if (font.width(costLine) > w) costLine = costLine.replaceAll("\\.\\d\\d(?=, |$)", ""); // without cents
+            g.text(font, font.plainSubstrByWidth(costLine, w), x, top + 89, GRAY);
+            g.text(font, "Your gain " + Money.signedUsd(h.gain()) + " (" + Money.percent(h.gainPercent()) + ")",
+                    x, top + 100, h.gain().signum() >= 0 ? GREEN : RED);
         } else {
             g.text(font, Component.translatable("screen.stockmarket.not_owned"), x, top + 78, GRAY);
         }
@@ -597,7 +646,7 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
             if (!more) {
                 boolean overX = mouseX >= x + w - 10 && mouseX < x + w + 2 && mouseY >= oy - 2 && mouseY < oy + 9;
                 g.text(font, "\u2715", x + w - 7, oy, overX ? RED : DIM);
-                hits.add(new Hit(x + w - 10, oy - 2, x + w + 2, oy + 9, () -> Services.NETWORK.sendToServer(new Payloads.CancelOrderRequest(o.id()))));
+                hits.add(new Hit(x + w - 10, oy - 2, x + w + 2, oy + 9, () -> LimitTicket.cancel(o.id())));
                 if (overX) g.setTooltipForNextFrame(font, Component.literal("Cancel " + LimitTicket.noun(o) + " #" + o.id()), mouseX, mouseY);
             }
         }
@@ -605,7 +654,7 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
         Payloads.MarketSnapshot snap = ClientMarketData.snapshot();
         LimitTicket.Kind kind = LimitTicket.current(true);
         // What Buy and Sell will do (when there's room under the orders).
-        boolean closed = snap != null && !snap.tradingAllowed();
+        boolean closed = snap != null && !ClientMarketData.tradingAllowed();
         if (open.size() < 2 && (kind != LimitTicket.Kind.MARKET || !closed)) {
             String what = LimitTicket.isStop(kind) ? "Sells if it falls to your stop:"
                     : kind == LimitTicket.Kind.LIMIT ? "Waits for your price:" : "Trades now at " + Money.usd(q.price()) + ":";
@@ -613,7 +662,7 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
         }
         if (LimitTicket.isStop(kind)) {
             g.text(font, "Stop at", x, top + 159, GRAY);
-            String problem = h == null ? "You don't own any " + selected : LimitTicket.stopProblem(kind, limitBox.getValue(), q);
+            String problem = !owns ? "You don't own any " + selected : LimitTicket.stopProblem(kind, limitBox.getValue(), q);
             String note = problem != null ? problem : LimitTicket.stopEstimate(kind, limitBox.getValue(), q);
             g.text(font, font.plainSubstrByWidth(note, w), x, top + 198, problem != null ? RED : GRAY);
         } else if (LimitTicket.active()) {
@@ -621,7 +670,9 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
             String estimate = LimitTicket.estimate(amountBox.getValue(), ClientMarketData.dollarMode, limitBox.getValue());
             g.text(font, font.plainSubstrByWidth(estimate.isEmpty() ? "Fills at your price or better" : estimate, w), x, top + 198,
                     estimate.isEmpty() ? DIM : GRAY);
-        } else if (snap != null && !snap.tradingAllowed()) {
+        } else if (ClientMarketData.seasonOver()) {
+            g.text(font, "The season is over.", x, top + 159, RED);
+        } else if (closed) {
             g.text(font, LimitTicket.allowed() ? "Closed. Use a Limit order." : "Market closed for now.", x, top + 159, RED);
         } else {
             String estimate = MarketView.estimate(q, amountBox.getValue(), ClientMarketData.dollarMode);
@@ -775,7 +826,7 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
                 g.setTooltipForNextFrame(tip, mouseX, mouseY);
             }
             hits.add(new Hit(x - 2, ry, x + w + 2, ry + ORDER_H - 1, overX
-                    ? () -> Services.NETWORK.sendToServer(new Payloads.CancelOrderRequest(o.id()))
+                    ? () -> LimitTicket.cancel(o.id())
                     : () -> select(o.symbol())));
         }
     }

@@ -17,8 +17,11 @@ import com.surilexa.stockmarket.market.PriceService;
 import com.surilexa.stockmarket.market.Quote;
 import com.surilexa.stockmarket.trade.Money;
 import com.surilexa.stockmarket.trade.TradeAmount;
+import com.surilexa.stockmarket.trade.Shorts;
 import com.surilexa.stockmarket.trade.TradeResult;
 import com.surilexa.stockmarket.trade.TradeService;
+import com.surilexa.stockmarket.trade.Trader;
+import com.surilexa.stockmarket.account.Valuation;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -43,8 +46,12 @@ public final class StockCommands {
             SharedSuggestionProvider.suggest(PriceService.getIfRunning().map(PriceService::watchlist).orElse(List.of()), builder);
     private static final SuggestionProvider<CommandSourceStack> OWNED = (ctx, builder) -> {
         ServerPlayer player = ctx.getSource().getPlayer();
-        List<String> owned = player == null ? List.of() : List.copyOf(TradeService.account(player).positions.keySet());
+        List<String> owned = player == null ? List.of() : List.copyOf(Trader.of(player).account().positions.keySet());
         return SharedSuggestionProvider.suggest(owned, builder);
+    };
+    private static final SuggestionProvider<CommandSourceStack> SHORTS = (ctx, builder) -> {
+        ServerPlayer player = ctx.getSource().getPlayer();
+        return SharedSuggestionProvider.suggest(player == null ? List.of() : List.copyOf(Trader.of(player).account().shorts.keySet()), builder);
     };
     private static final SuggestionProvider<CommandSourceStack> AMOUNTS = (ctx, builder) ->
             SharedSuggestionProvider.suggest(List.of("1", "10", "$100", "$1000", "all"), builder);
@@ -61,7 +68,7 @@ public final class StockCommands {
         ServerPlayer player = ctx.getSource().getPlayer();
         List<String> ids = new ArrayList<>(List.of("all"));
         if (player != null) {
-            Account account = TradeService.account(player);
+            Account account = Trader.of(player).account();
             account.orders.forEach(o -> ids.add(String.valueOf(o.id)));
             account.alerts.forEach(a -> ids.add(String.valueOf(a.id)));
             account.recurring.forEach(r -> ids.add(String.valueOf(r.id)));
@@ -95,11 +102,20 @@ public final class StockCommands {
                 .then(Commands.literal("buy")
                         .then(Commands.argument("symbol", StringArgumentType.word()).suggests(SYMBOLS)
                                 .then(Commands.argument("amount", StringArgumentType.greedyString()).suggests(AMOUNTS)
-                                        .executes(ctx -> trade(ctx, true)))))
+                                        .executes(ctx -> trade(ctx, TradeService::buy)))))
                 .then(Commands.literal("sell")
                         .then(Commands.argument("symbol", StringArgumentType.word()).suggests(OWNED)
                                 .then(Commands.argument("amount", StringArgumentType.greedyString()).suggests(AMOUNTS)
-                                        .executes(ctx -> trade(ctx, false)))))
+                                        .executes(ctx -> trade(ctx, TradeService::sell)))))
+                .then(Commands.literal("short")
+                        .then(Commands.argument("symbol", StringArgumentType.word()).suggests(SYMBOLS)
+                                .then(Commands.argument("amount", StringArgumentType.greedyString()).suggests(AMOUNTS)
+                                        .executes(ctx -> trade(ctx, TradeService::sellShort)))))
+                .then(Commands.literal("cover")
+                        .then(Commands.argument("symbol", StringArgumentType.word()).suggests(SHORTS)
+                                .then(Commands.argument("amount", StringArgumentType.greedyString()).suggests(AMOUNTS)
+                                        .executes(ctx -> trade(ctx, TradeService::cover)))))
+                .then(PodCommands.tree())
                 .then(Commands.literal("limit")
                         .then(Commands.literal("buy")
                                 .then(Commands.argument("symbol", StringArgumentType.word()).suggests(SYMBOLS)
@@ -162,6 +178,7 @@ public final class StockCommands {
     private static LiteralArgumentBuilder<CommandSourceStack> admin() {
         return Commands.literal("admin")
                 .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
+                .then(PodCommands.admin())
                 .then(Commands.literal("reload").executes(ctx -> {
                     ServerHooks.reload(ctx.getSource().getServer());
                     ctx.getSource().sendSuccess(() -> Component.literal("Stock market config reloaded"), true);
@@ -248,6 +265,10 @@ public final class StockCommands {
         line(s, "/stock list [sector]", "featured stocks, or a sector like chips or games");
         line(s, "/stock buy <symbol> <amount>", "amount: shares (10), dollars ($500) or all");
         line(s, "/stock sell <symbol> <amount>", "same amounts as buy");
+        if (StockConfig.get().allowShortSelling || StockConfig.get().allowPods) {
+            line(s, "/stock short <symbol> <amount>", "sell borrowed shares, and gain if the price falls. Losses have no limit if it rises");
+            line(s, "/stock cover <symbol> <amount>", "buy back shares you're short");
+        }
         if (StockConfig.get().allowLimitOrders) {
             line(s, "/stock limit buy|sell <symbol> <amount> at <price> [for <hours>h]",
                     "fills at your price or better, e.g. $500 at 150 for 72h. Without \"for\" it lasts until today's close");
@@ -271,6 +292,7 @@ public final class StockCommands {
             line(s, "/stock recurring <symbol> <dollars> <schedule>", "buys on a schedule: daily, monday, monthly 15. /stock recurring alone lists yours");
         }
         line(s, "/stock portfolio", "your holdings and profit");
+        line(s, "/stock pod", "your pods: trading seasons with other players. Add invite, accept, start, standings, use or claim");
         line(s, "/stock top", "richest traders");
         if (StockConfig.get().emeraldExchange.enabled) {
             line(s, "/stock deposit|withdraw <emeralds|all>", "1 emerald = " + Money.usd(StockConfig.get().emeraldExchange.dollarsPerEmerald));
@@ -385,12 +407,21 @@ public final class StockCommands {
         s.sendSystemMessage(header("US market").append(marketTag(status)));
         line(s, "Session", status.session());
         line(s, "Data", service.providerSummary() + (service.isStreaming() ? ", live stream connected" : ""));
-        line(s, "Trading", status.open() || StockConfig.get().allowTradingWhenMarketClosed ? "allowed" : "closed until the market opens");
+        ServerPlayer player = s.getPlayer();
+        com.surilexa.stockmarket.trade.TradingRules rules = player == null
+                ? com.surilexa.stockmarket.trade.TradingRules.main(StockConfig.get()) : Trader.of(player).rules();
+        line(s, "Trading", rules.canTrade(status.open(), status.extended()) ? "allowed" : "closed until "
+                + com.surilexa.stockmarket.market.MarketHours.describeNewYork(rules.orderStart(System.currentTimeMillis(), status.open(), status.extended())));
         if (!service.lastError().isEmpty()) line(s, "Last error", service.lastError());
         return 1;
     }
 
-    private static int trade(CommandContext<CommandSourceStack> ctx, boolean buy) throws CommandSyntaxException {
+    /** One of {@link TradeService}'s trades. */
+    private interface Trade {
+        TradeResult run(ServerPlayer player, String symbol, TradeAmount amount);
+    }
+
+    private static int trade(CommandContext<CommandSourceStack> ctx, Trade trade) throws CommandSyntaxException {
         CommandSourceStack source = ctx.getSource();
         ServerPlayer player = source.getPlayerOrException();
         String symbol = symbol(ctx);
@@ -408,9 +439,7 @@ public final class StockCommands {
         UUID id = player.getUUID();
         withQuote(source, symbol, q -> {
             ServerPlayer p = source.getServer().getPlayerList().getPlayer(id);
-            if (p == null) return;
-            TradeResult result = buy ? TradeService.buy(p, symbol, amount) : TradeService.sell(p, symbol, amount);
-            report(source, result);
+            if (p != null) report(source, trade.run(p, symbol, amount));
         });
         return 1;
     }
@@ -504,8 +533,9 @@ public final class StockCommands {
 
     private static int orders(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
         CommandSourceStack source = ctx.getSource();
-        Account account = TradeService.account(source.getPlayerOrException());
-        source.sendSystemMessage(header("Your orders"));
+        Trader t = Trader.of(source.getPlayerOrException());
+        Account account = t.account();
+        source.sendSystemMessage(header("Your orders").append(accountTag(t)));
         if (account.orders.isEmpty()) {
             source.sendSystemMessage(Component.literal("No open orders. Try /stock limit buy AAPL $500 at 150, or /stock stop AAPL all at 150")
                     .withStyle(ChatFormatting.GRAY));
@@ -548,8 +578,9 @@ public final class StockCommands {
     }
 
     private static int alerts(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
-        Account account = TradeService.account(ctx.getSource().getPlayerOrException());
-        ctx.getSource().sendSystemMessage(header("Your price alerts"));
+        Trader t = Trader.of(ctx.getSource().getPlayerOrException());
+        Account account = t.account();
+        ctx.getSource().sendSystemMessage(header("Your price alerts").append(accountTag(t)));
         if (account.alerts.isEmpty()) {
             ctx.getSource().sendSystemMessage(Component.literal("None yet. Try /stock alert NVDA 200, or /stock alert NVDA 5%").withStyle(ChatFormatting.GRAY));
         }
@@ -560,8 +591,9 @@ public final class StockCommands {
     }
 
     private static int recurring(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
-        Account account = TradeService.account(ctx.getSource().getPlayerOrException());
-        ctx.getSource().sendSystemMessage(header("Your recurring buys"));
+        Trader t = Trader.of(ctx.getSource().getPlayerOrException());
+        Account account = t.account();
+        ctx.getSource().sendSystemMessage(header("Your recurring buys").append(accountTag(t)));
         if (account.recurring.isEmpty()) {
             ctx.getSource().sendSystemMessage(Component.literal("None yet. Try /stock recurring SPY 100 monday").withStyle(ChatFormatting.GRAY));
         }
@@ -599,6 +631,8 @@ public final class StockCommands {
             line(source, "52-week range", k.yearHigh() > 0 ? Money.usd(k.yearLow()) + " to " + Money.usd(k.yearHigh()) : "-");
             line(source, "Volume", Money.compact(k.volume()) + " (usually " + Money.compact(k.averageVolume()) + ")");
             line(source, "Dividend yield", k.dividendYield() > 0 ? String.format(java.util.Locale.US, "%.2f%%", k.dividendYield()) : "-");
+            PriceService prices = PriceService.get();
+            line(source, "Borrow fee", Shorts.rateText(prices.borrowRate(symbol)) + " a year" + (prices.easyToBorrow(symbol) ? "" : ", hard to borrow"));
         })));
         return 1;
     }
@@ -642,19 +676,21 @@ public final class StockCommands {
     }
 
     private static int balance(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
-        Account account = TradeService.account(ctx.getSource().getPlayerOrException());
-        ctx.getSource().sendSystemMessage(Component.literal("Cash: ").withStyle(ChatFormatting.GRAY)
-                .append(Component.literal(Money.usd(account.cash)).withStyle(ChatFormatting.GREEN))
+        Trader t = Trader.of(ctx.getSource().getPlayerOrException());
+        ctx.getSource().sendSystemMessage(Component.literal(t.label() + "Cash: ").withStyle(ChatFormatting.GRAY)
+                .append(Component.literal(Money.usd(t.account().cash)).withStyle(ChatFormatting.GREEN))
                 .append(Component.literal("  Net worth: ").withStyle(ChatFormatting.GRAY))
-                .append(Component.literal(Money.usd(TradeService.netWorth(account))).withStyle(ChatFormatting.GOLD)));
+                .append(Component.literal(Money.usd(t.netWorth())).withStyle(ChatFormatting.GOLD)));
         return 1;
     }
 
     private static int portfolio(CommandSourceStack source, ServerPlayer target) {
-        Account account = TradeService.account(target);
+        // What someone holds in a season is their secret; others see their main account.
+        Trader t = source.getPlayer() == target ? Trader.of(target) : Trader.main(target);
+        Account account = t.account();
         Map<String, Quote> quotes = PriceService.get().snapshot();
-        source.sendSystemMessage(header(target.getPlainTextName() + "'s portfolio"));
-        BigDecimal unrealized = BigDecimal.ZERO;
+        Valuation worth = Valuation.of(account, quotes);
+        source.sendSystemMessage(header(target.getPlainTextName() + "'s portfolio").append(accountTag(t)));
         for (Map.Entry<String, Account.Position> e : account.positions.entrySet()) {
             Account.Position pos = e.getValue();
             Quote q = quotes.get(e.getKey());
@@ -663,18 +699,30 @@ public final class StockCommands {
             if (q != null) {
                 BigDecimal value = Money.cash(pos.shares.multiply(BigDecimal.valueOf(q.price())), RoundingMode.HALF_UP);
                 BigDecimal pnl = value.subtract(pos.costBasis);
-                unrealized = unrealized.add(pnl);
                 row.append(Component.literal("  " + Money.usd(value) + " ").withStyle(ChatFormatting.WHITE))
                         .append(Component.literal(Money.signedUsd(pnl)).withStyle(pnl.signum() >= 0 ? ChatFormatting.GREEN : ChatFormatting.RED));
             }
             source.sendSystemMessage(row);
         }
-        if (account.positions.isEmpty()) {
+        for (Map.Entry<String, Account.ShortPosition> e : account.shorts.entrySet()) {
+            Account.ShortPosition s = e.getValue();
+            Quote q = quotes.get(e.getKey());
+            MutableComponent row = Component.literal(String.format("%-6s ", e.getKey())).withStyle(ChatFormatting.LIGHT_PURPLE)
+                    .append(Component.literal("short " + Money.shares(s.shares) + " sh @ " + Money.usd(s.averagePrice())).withStyle(ChatFormatting.GRAY));
+            if (q != null) {
+                BigDecimal value = Money.cash(s.shares.multiply(BigDecimal.valueOf(q.price())), RoundingMode.HALF_UP);
+                BigDecimal pnl = s.proceeds.subtract(value);
+                row.append(Component.literal("  " + Money.usd(value) + " ").withStyle(ChatFormatting.WHITE))
+                        .append(Component.literal(Money.signedUsd(pnl)).withStyle(pnl.signum() >= 0 ? ChatFormatting.GREEN : ChatFormatting.RED));
+            }
+            source.sendSystemMessage(row);
+        }
+        if (account.positions.isEmpty() && account.shorts.isEmpty()) {
             source.sendSystemMessage(Component.literal("No stocks yet. Try /stock buy AAPL $500").withStyle(ChatFormatting.GRAY));
         }
         line(source, "Cash", Money.usd(account.cash));
-        line(source, "Net worth", Money.usd(TradeService.netWorth(account)));
-        line(source, "Unrealized P/L", Money.signedUsd(unrealized));
+        line(source, "Net worth", Money.usd(worth.netWorth()));
+        line(source, "Unrealized P/L", Money.signedUsd(worth.unrealized()));
         line(source, "Realized P/L", Money.signedUsd(account.realizedProfit));
         return 1;
     }
@@ -696,14 +744,13 @@ public final class StockCommands {
 
     private static int adjust(CommandContext<CommandSourceStack> ctx, boolean give) throws CommandSyntaxException {
         ServerPlayer target = EntityArgument.getPlayer(ctx, "player");
-        BigDecimal amount;
-        try {
-            amount = new BigDecimal(StringArgumentType.getString(ctx, "dollars").replace("$", "")).setScale(2, RoundingMode.HALF_UP);
-        } catch (NumberFormatException e) {
+        BigDecimal typed = Money.parse(StringArgumentType.getString(ctx, "dollars"));
+        if (typed == null) {
             ctx.getSource().sendFailure(Component.literal("Not a dollar amount"));
             return 0;
         }
-        Account account = TradeService.account(target);
+        BigDecimal amount = typed.setScale(2, RoundingMode.HALF_UP);
+        Account account = Trader.main(target).account();
         account.cash = give ? account.cash.add(amount) : account.cash.subtract(amount).max(BigDecimal.ZERO);
         AccountStore.get().markChanged(target.getUUID());
         ctx.getSource().sendSuccess(() -> Component.literal(target.getPlainTextName() + " now has " + Money.usd(account.cash)), true);
@@ -746,12 +793,18 @@ public final class StockCommands {
         return StockConfig.normalizeSymbol(StringArgumentType.getString(ctx, "symbol"));
     }
 
-    private static void report(CommandSourceStack source, TradeResult result) {
+    static int report(CommandSourceStack source, TradeResult result) {
         if (result.success()) {
             source.sendSystemMessage(Component.literal(result.message()).withStyle(ChatFormatting.GREEN));
-        } else {
-            source.sendFailure(Component.literal(result.message()));
+            return 1;
         }
+        source.sendFailure(Component.literal(result.message()));
+        return 0;
+    }
+
+    /** "  Winter Cup" after a heading about a season account; nothing for the main one. */
+    private static Component accountTag(Trader t) {
+        return t.pod() == null ? Component.empty() : Component.literal("  " + t.name()).withStyle(ChatFormatting.AQUA);
     }
 
     static MutableComponent formatQuote(Quote q) {
@@ -766,7 +819,7 @@ public final class StockCommands {
         return c;
     }
 
-    private static MutableComponent header(String title) {
+    static MutableComponent header(String title) {
         return Component.literal("== " + title + " ==").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD);
     }
 

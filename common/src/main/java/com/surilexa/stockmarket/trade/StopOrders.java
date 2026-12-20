@@ -100,7 +100,7 @@ public final class StopOrders {
         }
         Account.Position pos = account.positions.get(symbol);
         if (pos == null || pos.shares.signum() <= 0) {
-            return LimitOrders.Placed.fail("You don't own any " + symbol + ". A stop-loss protects shares you own");
+            return LimitOrders.Placed.fail(Ledger.notOwned(account, symbol) + ". A stop-loss protects shares you own");
         }
         BigDecimal free = account.availableShares(symbol);
         if (free.signum() <= 0) {

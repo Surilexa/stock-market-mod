@@ -2,6 +2,7 @@ package com.surilexa.stockmarket.client;
 
 import com.surilexa.stockmarket.network.Payloads;
 import com.surilexa.stockmarket.trade.Money;
+import com.surilexa.stockmarket.trade.TradingRules;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -481,20 +482,25 @@ public final class LimitTicket {
     }
 
     /**
-     * When an order placed now would start: now while the market is open, otherwise the next open
+     * When an order placed now would start: now while the account can trade, otherwise the next open
      * (Monday morning on a weekend). The server works it out the same way.
      */
     public static long startTime() {
-        long now = System.currentTimeMillis();
         Payloads.MarketSnapshot snap = ClientMarketData.snapshot();
-        return com.surilexa.stockmarket.market.MarketHours.sessionStart(now, snap != null && snap.marketOpen());
+        return ClientMarketData.rules().orderStart(System.currentTimeMillis(), snap != null && snap.marketOpen(),
+                snap != null && snap.extendedHours());
     }
 
-    /** " The market is closed, so it starts when it opens: Mon 8:30 AM." or "" while it's open. */
+    /** What a waiting order waits for: the open, or pre-market trading for an account with extended hours. */
+    private static String opening() {
+        return ClientMarketData.rules().hours() == TradingRules.Hours.REGULAR ? "the market opens" : "pre-market trading starts";
+    }
+
+    /** " The market is closed, so the order starts when the market opens (Mon 8:30 AM)..." or "" while it's open. */
     private static String startNote() {
         long start = startTime();
         return start > System.currentTimeMillis()
-                ? " The market is closed, so the order starts when it opens (" + ENDS.format(Instant.ofEpochMilli(start)) + ") and its hours count from then."
+                ? " The market is closed, so the order starts when " + opening() + " (" + ENDS.format(Instant.ofEpochMilli(start)) + ") and its hours count from then."
                 : "";
     }
 
@@ -564,12 +570,8 @@ public final class LimitTicket {
 
     /** The limit price box's value as the server expects it, or "" when it isn't a price. */
     public static String limitText(String typed) {
-        String t = typed.trim().replace("$", "").replace(",", "");
-        try {
-            return new BigDecimal(t).signum() > 0 ? t : "";
-        } catch (NumberFormatException e) {
-            return "";
-        }
+        BigDecimal price = Money.parse(typed);
+        return price != null && price.signum() > 0 ? price.toPlainString() : "";
     }
 
     /** The current price as a starting limit: cents, or hundredths of a cent under $1. */
@@ -582,18 +584,17 @@ public final class LimitTicket {
     /** "= 2.7777 sh at $180.00/sh" for a dollar amount, "= $540.00 at $180.00/sh" for shares. */
     public static String estimate(String typedAmount, boolean dollars, String typedLimit) {
         String limitText = limitText(typedLimit);
-        String raw = MarketView.amount(typedAmount, dollars).toLowerCase(Locale.ROOT).replace(",", "");
-        if (limitText.isEmpty() || raw.isEmpty() || raw.equals("all") || raw.equals("max")) return "";
-        try {
-            BigDecimal limit = new BigDecimal(limitText);
-            if (raw.startsWith("$")) {
-                BigDecimal d = new BigDecimal(raw.substring(1));
-                return "= " + Money.shares(d.divide(limit, 4, RoundingMode.DOWN)) + " sh at " + Money.usd(limit) + "/sh";
-            }
-            return "= " + Money.usd(new BigDecimal(raw).multiply(limit).setScale(2, RoundingMode.CEILING)) + " at " + Money.usd(limit) + "/sh";
-        } catch (NumberFormatException | ArithmeticException e) {
-            return "";
-        }
+        String raw = MarketView.amount(typedAmount, dollars);
+        BigDecimal amount = Money.parse(raw);
+        if (limitText.isEmpty() || amount == null) return "";
+        BigDecimal limit = new BigDecimal(limitText);
+        return raw.startsWith("$") ? "= " + Money.shares(amount.divide(limit, 4, RoundingMode.DOWN)) + " sh at " + Money.usd(limit) + "/sh"
+                : "= " + Money.usd(amount.multiply(limit).setScale(2, RoundingMode.CEILING)) + " at " + Money.usd(limit) + "/sh";
+    }
+
+    /** Cancels an order, stop, alert or recurring buy in the account on screen. */
+    public static void cancel(int id) {
+        com.surilexa.stockmarket.platform.Services.NETWORK.sendToServer(new Payloads.CancelOrderRequest(ClientMarketData.accountId(), id));
     }
 
     public static List<Payloads.OrderEntry> orders() {
@@ -656,7 +657,7 @@ public final class LimitTicket {
         }
         lines.add("Placed " + WHEN.format(Instant.ofEpochMilli(o.placedAt())));
         if (o.waiting(System.currentTimeMillis())) {
-            lines.add("Starts " + WHEN.format(Instant.ofEpochMilli(o.startsAt())) + ", when the market opens");
+            lines.add("Starts " + WHEN.format(Instant.ofEpochMilli(o.startsAt())) + ", when " + opening());
         }
         lines.add(o.noEnd() ? "Lasts until you cancel it"
                 : "Ends " + WHEN.format(Instant.ofEpochMilli(o.expiresAt())) + " (in " + timeLeft(o.expiresAt()) + ")");

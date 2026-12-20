@@ -8,9 +8,16 @@ import com.surilexa.stockmarket.market.MarketStatus;
 import com.surilexa.stockmarket.market.PriceService;
 import com.surilexa.stockmarket.market.Quote;
 import com.surilexa.stockmarket.platform.Services;
+import com.surilexa.stockmarket.pod.Pod;
+import com.surilexa.stockmarket.pod.PodService;
+import com.surilexa.stockmarket.trade.DayTrades;
+import com.surilexa.stockmarket.trade.Notices;
+import com.surilexa.stockmarket.trade.OrderService;
 import com.surilexa.stockmarket.trade.TradeAmount;
 import com.surilexa.stockmarket.trade.TradeResult;
 import com.surilexa.stockmarket.trade.TradeService;
+import com.surilexa.stockmarket.trade.Trader;
+import com.surilexa.stockmarket.trade.TradingRules;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -32,7 +39,7 @@ public final class MarketSync {
     private static final long LEADERBOARD_CACHE_MS = 5_000;
     private static List<com.surilexa.stockmarket.account.Leaderboard.Ranked> leaderboard = List.of();
     private static long leaderboardAt;
-    private static boolean lastSentOpen;
+    private static MarketStatus lastSentStatus = MarketStatus.UNKNOWN;
     private static int ticks;
 
     private MarketSync() {}
@@ -44,18 +51,22 @@ public final class MarketSync {
         leaderboard = List.of();
         leaderboardAt = 0;
         ticks = 0;
+        PodSync.reset();
     }
 
     /** Called every server tick. */
     public static void tick(MinecraftServer server) {
         ticks++;
-        com.surilexa.stockmarket.trade.OrderService.tick(server);
+        OrderService.tick(server);
+        PodService.tick(server);
         int interval = StockConfig.get().clientSyncIntervalSeconds * 20;
         if (ticks % interval == 0) {
             PriceService.getIfRunning().ifPresent(prices -> {
-                if (prices.version() != lastSentVersion || prices.status().open() != lastSentOpen) {
+                MarketStatus status = prices.status();
+                if (prices.version() != lastSentVersion || status.open() != lastSentStatus.open()
+                        || !status.session().equals(lastSentStatus.session())) {
                     lastSentVersion = prices.version();
-                    lastSentOpen = prices.status().open();
+                    lastSentStatus = status;
                     Payloads.MarketSnapshot snapshot = buildSnapshot(prices);
                     for (ServerPlayer player : server.getPlayerList().getPlayers()) {
                         send(player, snapshot);
@@ -82,6 +93,7 @@ public final class MarketSync {
                 ServerPlayer player = server.getPlayerList().getPlayer(id);
                 if (player != null) sendPortfolio(player);
             }
+            PodSync.flush(server);
         }
         if (ticks % (20 * 60) == 0) {
             AccountStore.get().saveIfDirty();
@@ -89,9 +101,10 @@ public final class MarketSync {
     }
 
     public static void onPlayerJoin(ServerPlayer player) {
-        TradeService.account(player); // create the account on first join
+        Trader.main(player); // create the account on first join
         sendAll(player);
-        com.surilexa.stockmarket.trade.OrderService.deliverNotices(player);
+        Notices.deliver(player);
+        PodService.onJoin(player);
     }
 
     public static void sendAll(ServerPlayer player) {
@@ -104,8 +117,15 @@ public final class MarketSync {
 
     public static void sendPortfolio(ServerPlayer player) {
         if (!Services.NETWORK.canSend(player, Payloads.Portfolio.TYPE)) return;
-        Account account = TradeService.account(player);
+        Trader trader = Trader.of(player);
+        Account account = trader.account();
+        TradingRules rules = trader.rules();
         StockConfig config = StockConfig.get();
+        List<Payloads.AccountEntry> accounts = new ArrayList<>(List.of(accountEntry(null)));
+        for (Pod pod : AccountStore.get().pods().playing(player.getUUID())) accounts.add(accountEntry(pod));
+        List<Payloads.ShortEntry> shorts = new ArrayList<>();
+        account.shorts.forEach((symbol, s) -> shorts.add(new Payloads.ShortEntry(symbol, s.shares.toPlainString(), s.proceeds.toPlainString(),
+                s.rate, s.fees.toPlainString())));
         List<Payloads.Holding> holdings = new ArrayList<>();
         account.positions.forEach((symbol, pos) ->
                 holdings.add(new Payloads.Holding(symbol, pos.shares.toPlainString(), pos.costBasis.toPlainString())));
@@ -123,7 +143,7 @@ public final class MarketSync {
         Services.NETWORK.sendToPlayer(player, new Payloads.Portfolio(
                 account.cash.toPlainString(),
                 account.realizedProfit.toPlainString(),
-                config.emeraldExchange.enabled,
+                config.emeraldExchange.enabled && trader.pod() == null,
                 config.emeraldExchange.dollarsPerEmerald.toPlainString(),
                 TradeService.countEmeralds(player),
                 config.allowFractionalShares,
@@ -142,7 +162,20 @@ public final class MarketSync {
                 account.alerts.stream().map(a -> new Payloads.AlertEntry(a.id, a.symbol, plain(a.price), a.above, plain(a.percent))).toList(),
                 config.allowRecurringBuys,
                 account.recurring.stream().map(r -> new Payloads.RecurringEntry(r.id, r.symbol, r.dollars.toPlainString(), r.schedule,
-                        r.nextAt)).toList()));
+                        r.nextAt)).toList(),
+                accountEntry(trader.pod()),
+                accounts,
+                rules,
+                rules.dayTradeLimit() && trader.netWorth().compareTo(DayTrades.MIN_WORTH) < 0
+                        ? DayTrades.left(account, System.currentTimeMillis()) : -1,
+                shorts,
+                account.borrowFees.toPlainString()));
+    }
+
+    /** The main account when {@code pod} is null, otherwise its season account. */
+    private static Payloads.AccountEntry accountEntry(Pod pod) {
+        return pod == null ? new Payloads.AccountEntry("", "Main", 0, "0")
+                : new Payloads.AccountEntry(pod.id, pod.name(), pod.settings.endsAt(), pod.settings.cash().toPlainString());
     }
 
     /** A decimal for a packet, or "" for none. */
@@ -243,8 +276,7 @@ public final class MarketSync {
                     q.price(), q.previousClose(), q.open(), q.high(), q.low(), q.timestamp()));
         }
         MarketStatus status = prices.status();
-        boolean allowed = status.open() || StockConfig.get().allowTradingWhenMarketClosed;
-        return new Payloads.MarketSnapshot(status.open(), allowed, status.session(), prices.providerSummary(),
+        return new Payloads.MarketSnapshot(status.open(), status.extended(), status.session(), prices.providerSummary(),
                 prices.isStreaming(), prices.lastError(), entries);
     }
 
@@ -252,6 +284,25 @@ public final class MarketSync {
 
     /** How old a price can be before a trade fetches a new one first. */
     private static final long TRADE_PRICE_MAX_AGE_MS = 60_000;
+
+    /**
+     * Whether the player still uses the account their screen showed when they clicked. If not (a
+     * season just ended, or they switched on another screen), they're told and nothing happens.
+     */
+    private static boolean sameAccount(ServerPlayer player, String shown) {
+        Trader t = Trader.of(player);
+        if (t.id().equals(shown)) return true;
+        sendPortfolio(player);
+        reply(player, TradeResult.fail("You're using your " + (t.pod() == null ? "main" : t.name()) + " account now, so nothing was done. Check and try again"));
+        return false;
+    }
+
+    /** Runs a request about a stock once its price is fresh, if the player still uses the account they saw. */
+    private static void withFreshPrice(ServerPlayer player, String account, String symbol, java.util.function.Supplier<TradeResult> action) {
+        withFreshPrice(player, symbol, () -> {
+            if (sameAccount(player, account)) reply(player, action.get());
+        });
+    }
 
     public static void handleTrade(ServerPlayer player, Payloads.TradeRequest request) {
         String symbol = StockConfig.normalizeSymbol(request.symbol());
@@ -266,8 +317,22 @@ public final class MarketSync {
             reply(player, TradeResult.fail(e.getMessage()));
             return;
         }
-        withFreshPrice(player, symbol, () -> reply(player,
-                request.buy() ? TradeService.buy(player, symbol, amount) : TradeService.sell(player, symbol, amount)));
+        if (request.side() == Payloads.Side.SHORT) {
+            // The borrow fee depends on how big the company is.
+            PriceService.getIfRunning().ifPresent(prices -> prices.loadCompany(symbol).whenComplete((done, error) ->
+                    player.level().getServer().execute(() -> {
+                        if (!player.hasDisconnected()) {
+                            withFreshPrice(player, request.account(), symbol, () -> TradeService.sellShort(player, symbol, amount));
+                        }
+                    })));
+            return;
+        }
+        withFreshPrice(player, request.account(), symbol, () -> switch (request.side()) {
+            case BUY -> TradeService.buy(player, symbol, amount);
+            case SELL -> TradeService.sell(player, symbol, amount);
+            case SHORT -> TradeService.sellShort(player, symbol, amount);
+            case COVER -> TradeService.cover(player, symbol, amount);
+        });
     }
 
     public static void handleOrder(ServerPlayer player, Payloads.OrderRequest request) {
@@ -286,11 +351,10 @@ public final class MarketSync {
                     : "Stop-loss orders are turned off on this server"));
             return;
         }
-        withFreshPrice(player, symbol, () -> reply(player, kind == Payloads.KIND_LIMIT
-                ? com.surilexa.stockmarket.trade.OrderService.place(player, symbol, request.buy(), request.amount(), request.price(),
-                        request.hours())
-                : com.surilexa.stockmarket.trade.OrderService.placeStop(player, symbol, request.amount(), request.price(),
-                        request.hours(), kind == Payloads.KIND_TRAILING_STOP)));
+        withFreshPrice(player, request.account(), symbol, () -> kind == Payloads.KIND_LIMIT
+                ? OrderService.place(player, symbol, request.buy(), request.amount(), request.price(), request.hours())
+                : OrderService.placeStop(player, symbol, request.amount(), request.price(), request.hours(),
+                        kind == Payloads.KIND_TRAILING_STOP));
     }
 
     public static void handleAlert(ServerPlayer player, Payloads.AlertRequest request) {
@@ -299,8 +363,7 @@ public final class MarketSync {
             reply(player, TradeResult.fail("Unknown symbol"));
             return;
         }
-        withFreshPrice(player, symbol, () -> reply(player,
-                com.surilexa.stockmarket.trade.OrderService.addAlert(player, symbol, request.when())));
+        withFreshPrice(player, request.account(), symbol, () -> OrderService.addAlert(player, symbol, request.when()));
     }
 
     public static void handleRecurring(ServerPlayer player, Payloads.RecurringRequest request) {
@@ -309,8 +372,8 @@ public final class MarketSync {
             reply(player, TradeResult.fail("Unknown symbol"));
             return;
         }
-        withFreshPrice(player, symbol, () -> reply(player,
-                com.surilexa.stockmarket.trade.OrderService.addRecurring(player, symbol, request.dollars(), request.schedule())));
+        withFreshPrice(player, request.account(), symbol,
+                () -> OrderService.addRecurring(player, symbol, request.dollars(), request.schedule()));
     }
 
     private static final Map<UUID, Long> lastStats = new java.util.concurrent.ConcurrentHashMap<>();
@@ -327,7 +390,8 @@ public final class MarketSync {
                 player.level().getServer().execute(() -> {
                     if (error != null || s == null || player.hasDisconnected()) return;
                     Services.NETWORK.sendToPlayer(player, new Payloads.KeyStats(s.symbol(), s.marketCap(), s.pe(), s.yearHigh(),
-                            s.yearLow(), s.volume(), s.averageVolume(), s.dividendYield(), note));
+                            s.yearLow(), s.volume(), s.averageVolume(), s.dividendYield(), note, prices.borrowRate(symbol),
+                            !prices.easyToBorrow(symbol)));
                 })));
     }
 
@@ -337,11 +401,13 @@ public final class MarketSync {
     public static void handleWorth(ServerPlayer player) {
         if (!allow(lastWorth, player, 1000)) return;
         // Up to the moment, so a new player's chart has its first point right away.
-        AccountStore.get().recordWorth(player.getUUID(), System.currentTimeMillis(), TradeService.netWorth(TradeService.account(player)));
-        com.surilexa.stockmarket.account.WorthHistory history = AccountStore.get().worth(player.getUUID());
+        Trader trader = Trader.of(player);
+        OrderService.recordWorth(trader, System.currentTimeMillis(), trader.netWorth());
+        com.surilexa.stockmarket.account.WorthHistory history = trader.pod() == null ? AccountStore.get().worth(player.getUUID())
+                : trader.pod().members.get(player.getUUID()).worth;
         List<com.surilexa.stockmarket.account.WorthHistory.Point> recent = history.recent();
         List<com.surilexa.stockmarket.account.WorthHistory.Point> daily = history.daily(WORTH_DAYS);
-        Services.NETWORK.sendToPlayer(player, new Payloads.WorthData(times(recent), values(recent), times(daily), values(daily)));
+        Services.NETWORK.sendToPlayer(player, new Payloads.WorthData(trader.id(), times(recent), values(recent), times(daily), values(daily)));
     }
 
     private static long[] times(List<com.surilexa.stockmarket.account.WorthHistory.Point> points) {
@@ -355,7 +421,7 @@ public final class MarketSync {
     }
 
     public static void handleCancelOrder(ServerPlayer player, Payloads.CancelOrderRequest request) {
-        reply(player, com.surilexa.stockmarket.trade.OrderService.cancel(player, request.orderId()));
+        if (sameAccount(player, request.account())) reply(player, OrderService.cancel(player, request.orderId()));
     }
 
     private static final Map<java.util.UUID, Long> lastWatch = new java.util.concurrent.ConcurrentHashMap<>();

@@ -21,7 +21,7 @@ import java.util.Locale;
  * from the {@link Theme} picked in Settings.
  */
 public final class ComputerDesktop {
-    public enum App { DESKTOP, STOCKS, LEADERBOARD, SETTINGS }
+    public enum App { DESKTOP, STOCKS, LEADERBOARD, COMPETITIONS, SETTINGS }
 
     public static final int TASKBAR_H = 16;
     public static final int TITLE_H = 14;
@@ -36,6 +36,7 @@ public final class ComputerDesktop {
     public static final int STOCKS_BUTTON = 1;
     public static final int LEADERBOARD_BUTTON = 2;
     public static final int SETTINGS_BUTTON = 3;
+    public static final int COMPETITIONS_BUTTON = 4;
     /** What a window's title bar button does. */
     public static final int MINIMIZE = 1;
     public static final int CLOSE = 2;
@@ -110,7 +111,9 @@ public final class ComputerDesktop {
 
         int bx = APPS_W + 6;
         bx = appButton(g, font, bx, y, h, "Stock Market", App.STOCKS, active, mouseX, mouseY);
-        appButton(g, font, bx, y, h, "Leaderboard", App.LEADERBOARD, active, mouseX, mouseY);
+        bx = appButton(g, font, bx, y, h, "Leaderboard", App.LEADERBOARD, active, mouseX, mouseY);
+        appButton(g, font, bx, y, h, "Competitions", App.COMPETITIONS, active, mouseX, mouseY);
+        badge(g, font, bx + APP_BUTTON_W - 3, y + 1, ClientMarketData.podNews());
 
         // Tray: the Settings gear, market status and the clock.
         int tx = trayX(font, w);
@@ -144,8 +147,11 @@ public final class ComputerDesktop {
         g.fill(x, y + 2, x + APP_BUTTON_W, h - 1, on ? Theme.APP_ON : over ? Theme.APP_HOT : Theme.APP_IDLE);
         if (on && Theme.style() != Theme.Style.XP) g.fill(x, h - 2, x + APP_BUTTON_W, h - 1, Theme.APP_ON_EDGE);
         else g.fill(x, y + 2, x + APP_BUTTON_W, y + 3, on ? Theme.APP_ON_EDGE : Theme.APP_IDLE_EDGE);
-        if (app == App.STOCKS) chartIcon(g, x + 4, y + 4, 10, 8);
-        else podiumIcon(g, x + 4, y + 4, 10, 8);
+        switch (app) {
+            case STOCKS -> chartIcon(g, x + 4, y + 4, 10, 8);
+            case COMPETITIONS -> trophyIcon(g, x + 4, y + 4);
+            default -> podiumIcon(g, x + 4, y + 4, 10, 8);
+        }
         g.text(font, label, x + 17, y + 4, Theme.BAR_TEXT, Theme.SHADOW);
         return x + APP_BUTTON_W + 3;
     }
@@ -162,6 +168,8 @@ public final class ComputerDesktop {
         if (mx >= bx && mx < bx + APP_BUTTON_W) return STOCKS_BUTTON;
         bx += APP_BUTTON_W + 3;
         if (mx >= bx && mx < bx + APP_BUTTON_W) return LEADERBOARD_BUTTON;
+        bx += APP_BUTTON_W + 3;
+        if (mx >= bx && mx < bx + APP_BUTTON_W) return COMPETITIONS_BUTTON;
         int tx = trayX(Minecraft.getInstance().font, w);
         if (mx >= tx + 1 && mx < tx + GEAR_W + 1) return SETTINGS_BUTTON;
         return NOTHING;
@@ -169,9 +177,13 @@ public final class ComputerDesktop {
 
     /** The Apps menu: every app, then Shut down. Opens above the Apps button. */
     public static DropdownMenu appsMenu(Font font, int w, int h, Minecraft mc, BlockPos pos, Screen from) {
+        int news = ClientMarketData.podNews();
+        int rewards = RewardsScreen.waiting();
         List<DropdownMenu.Option> options = List.of(
                 new DropdownMenu.Option("Stock Market", "", "Trade stocks with virtual money"),
                 new DropdownMenu.Option("Leaderboard", "", "The richest players, and the biggest winners and losers"),
+                new DropdownMenu.Option("Competitions", news == 0 ? "" : news + " new", "Trade a season against your friends, and win rewards"),
+                new DropdownMenu.Option("Rewards", rewards == 0 ? "" : rewards + " waiting", "Items you won, to take out"),
                 new DropdownMenu.Option("News", "", "Top movers and headlines"),
                 new DropdownMenu.Option("Bank", "", "Your cash, the emerald exchange and recent activity"),
                 new DropdownMenu.Option("Settings", "", "Theme and window size"),
@@ -181,10 +193,12 @@ public final class ComputerDesktop {
             switch (i) {
                 case 0 -> mc.gui.setScreen(StockScreen.at(pos, null));
                 case 1 -> mc.gui.setScreen(new LeaderboardScreen(pos));
-                case 2 -> mc.gui.setScreen(StockScreen.at(pos, "news"));
-                case 3 -> mc.gui.setScreen(StockScreen.at(pos, "bank"));
-                case 4 -> mc.gui.setScreen(new SettingsScreen(pos));
-                case 5 -> mc.gui.setScreen(new DesktopScreen(pos));
+                case 2 -> mc.gui.setScreen(new CompetitionsScreen(pos));
+                case 3 -> RewardsScreen.open();
+                case 4 -> mc.gui.setScreen(StockScreen.at(pos, "news"));
+                case 5 -> mc.gui.setScreen(StockScreen.at(pos, "bank"));
+                case 6 -> mc.gui.setScreen(new SettingsScreen(pos));
+                case 7 -> mc.gui.setScreen(new DesktopScreen(pos));
                 default -> from.onClose();
             }
         }, font, w, h);
@@ -200,12 +214,16 @@ public final class ComputerDesktop {
             mc.gui.setScreen(new LeaderboardScreen(pos));
             return true;
         }
+        if (spot == COMPETITIONS_BUTTON && active != App.COMPETITIONS) {
+            mc.gui.setScreen(new CompetitionsScreen(pos));
+            return true;
+        }
         if (spot == SETTINGS_BUTTON && active != App.SETTINGS) {
             mc.gui.setScreen(new SettingsScreen(pos));
             return true;
         }
         // Clicking the app that's already open shows the desktop, like minimizing it.
-        if ((spot == STOCKS_BUTTON || spot == LEADERBOARD_BUTTON || spot == SETTINGS_BUTTON) && active != App.DESKTOP) {
+        if (spot >= STOCKS_BUTTON && active != App.DESKTOP) {
             mc.gui.setScreen(new DesktopScreen(pos));
             return true;
         }
@@ -301,6 +319,33 @@ public final class ComputerDesktop {
         g.fill(x, y + h * 2 / 5, x + third, y + h, 0xFFC9D1DA);
         g.fill(x + third, y, x + w - third, y + h, 0xFFFFCC44);
         g.fill(x + w - third, y + h * 3 / 5, x + w, y + h, 0xFFD98B4E);
+    }
+
+    /** A small gold cup, 10 by 8. */
+    static void trophyIcon(GuiGraphicsExtractor g, int x, int y) {
+        g.fill(x, y + 1, x + 10, y + 3, 0xFFD9A520);
+        g.fill(x + 2, y, x + 8, y + 4, 0xFFFFCC44);
+        g.fill(x + 3, y, x + 4, y + 3, 0xFFFFE9A0);
+        g.fill(x + 4, y + 4, x + 6, y + 6, 0xFFD9A520);
+        g.fill(x + 2, y + 6, x + 8, y + 8, 0xFFB98A16);
+    }
+
+    /** A small red present with a gold ribbon, 10 by 9. */
+    static void giftIcon(GuiGraphicsExtractor g, int x, int y) {
+        g.fill(x + 2, y, x + 4, y + 2, 0xFFFFCC44);
+        g.fill(x + 6, y, x + 8, y + 2, 0xFFFFCC44);
+        g.fill(x, y + 2, x + 10, y + 4, 0xFFE8505C);
+        g.fill(x + 1, y + 4, x + 9, y + 9, 0xFFC7323F);
+        g.fill(x + 4, y + 1, x + 6, y + 9, 0xFFFFCC44);
+    }
+
+    /** How many new things wait in an app, on a red spot whose middle is at {@code x}. Nothing for 0. */
+    static void badge(GuiGraphicsExtractor g, Font font, int x, int y, int count) {
+        if (count <= 0) return;
+        String text = count > 9 ? "9+" : String.valueOf(count);
+        int w = Math.max(9, font.width(text) + 4);
+        g.fill(x - w / 2, y, x - w / 2 + w, y + 9, 0xFFE0303E);
+        g.text(font, text, x - w / 2 + (w - font.width(text) + 1) / 2, y + 1, 0xFFFFFFFF, false);
     }
 
     /** True once the player walks too far from the Computer (like walking away from a chest). */

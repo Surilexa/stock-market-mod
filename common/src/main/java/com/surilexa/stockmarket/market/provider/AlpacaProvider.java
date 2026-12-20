@@ -4,6 +4,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.surilexa.stockmarket.config.StockConfig;
 import com.surilexa.stockmarket.market.CorporateAction;
+import com.surilexa.stockmarket.market.MarketHours;
 import com.surilexa.stockmarket.market.MarketStatus;
 import com.surilexa.stockmarket.market.Quote;
 
@@ -98,7 +99,40 @@ public final class AlpacaProvider implements MarketDataProvider {
     public MarketStatus fetchMarketStatus() throws ProviderException {
         JsonObject o = Http.getJson(TRADING_BASE + "/clock", headers()).getAsJsonObject();
         boolean open = o.has("is_open") && o.get("is_open").getAsBoolean();
-        return new MarketStatus(open, open ? "regular" : "closed", System.currentTimeMillis());
+        long now = System.currentTimeMillis();
+        return new MarketStatus(open, open ? "regular" : closedSession(o, now), now);
+    }
+
+    /**
+     * What the market is doing while the regular session is off. Alpaca doesn't say whether
+     * extended hours are on, so that's worked out from the clock and the next open, which is later
+     * than today on a holiday morning.
+     */
+    static String closedSession(JsonObject clock, long now) {
+        String session = MarketHours.session(now);
+        if (session.equals("regular")) return "closed"; // a holiday, or an early close
+        if (session.equals("pre-market") && clock.has("next_open") && !clock.get("next_open").isJsonNull()
+                && !clock.get("next_open").getAsString().startsWith(MarketHours.dateOf(now))) {
+            return "closed";
+        }
+        return session;
+    }
+
+    /** How easy each stock's shares are to borrow: true for hard to borrow. Stocks Alpaca doesn't rate are left out. */
+    public Map<String, Boolean> fetchBorrowStatus() throws ProviderException {
+        JsonElement json = Http.getJson(TRADING_BASE + "/assets?status=active&asset_class=us_equity", headers());
+        if (!json.isJsonArray()) throw new ProviderException("Unexpected asset list response");
+        Map<String, Boolean> out = new java.util.HashMap<>();
+        for (JsonElement e : json.getAsJsonArray()) {
+            if (!e.isJsonObject()) continue;
+            JsonObject o = e.getAsJsonObject();
+            JsonElement symbol = o.get("symbol");
+            JsonElement status = o.get("borrow_status");
+            if (symbol == null || symbol.isJsonNull() || status == null || status.isJsonNull()) continue;
+            String s = status.getAsString();
+            if (s.equals("easy_to_borrow") || s.equals("hard_to_borrow")) out.put(symbol.getAsString(), s.equals("hard_to_borrow"));
+        }
+        return out;
     }
 
     @Override

@@ -11,18 +11,13 @@ public record TradeAmount(Kind kind, BigDecimal value) {
     public enum Kind { SHARES, DOLLARS, ALL }
 
     public static TradeAmount parse(String raw) throws IllegalArgumentException {
-        String s = raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT).replace(",", "");
+        String s = raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT);
         if (s.equals("all") || s.equals("max")) {
             return new TradeAmount(Kind.ALL, BigDecimal.ZERO);
         }
         boolean dollars = s.startsWith("$");
-        if (dollars) s = s.substring(1);
-        BigDecimal v;
-        try {
-            v = new BigDecimal(s);
-        } catch (NumberFormatException e) {
-            throw new IllegalArgumentException("Enter a number of shares, a dollar amount like $500, or \"all\"");
-        }
+        BigDecimal v = Money.parse(s);
+        if (v == null) throw new IllegalArgumentException("Enter a number of shares, a dollar amount like $500, or \"all\"");
         if (v.signum() <= 0) {
             throw new IllegalArgumentException("Amount must be more than zero");
         }

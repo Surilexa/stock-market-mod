@@ -23,6 +23,15 @@ public final class Money {
         return (amount.signum() < 0 ? "-$" : "$") + s;
     }
 
+    /**
+     * Reads a number someone typed, like "180", "$1,250.50" or ".5", or returns null when it isn't
+     * one. Exponents aren't numbers here: rounding "1e-50000000" takes the server 20 seconds.
+     */
+    public static BigDecimal parse(String typed) {
+        String s = typed == null ? "" : typed.strip().replace("$", "").replace(",", "");
+        return s.matches("[+-]?(\\d{1,18}(\\.\\d{0,18})?|\\.\\d{1,18})") ? new BigDecimal(s) : null;
+    }
+
     public static String usd(double amount) {
         return usd(BigDecimal.valueOf(amount));
     }

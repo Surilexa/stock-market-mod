@@ -10,6 +10,8 @@ import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import com.surilexa.stockmarket.network.MarketSync;
 import com.surilexa.stockmarket.network.Payloads;
+import com.surilexa.stockmarket.network.PodPayloads;
+import com.surilexa.stockmarket.network.PodSync;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
@@ -48,7 +50,7 @@ public class StockMarketNeoForge {
     }
 
     private static void registerPayloads(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar("9");
+        PayloadRegistrar registrar = event.registrar("11");
         registrar.playToClient(Payloads.MarketSnapshot.TYPE, Payloads.MarketSnapshot.CODEC);
         registrar.playToClient(Payloads.Portfolio.TYPE, Payloads.Portfolio.CODEC);
         registrar.playToClient(Payloads.TradeFeedback.TYPE, Payloads.TradeFeedback.CODEC);
@@ -60,6 +62,8 @@ public class StockMarketNeoForge {
         registrar.playToClient(Payloads.Leaderboard.TYPE, Payloads.Leaderboard.CODEC);
         registrar.playToClient(Payloads.KeyStats.TYPE, Payloads.KeyStats.CODEC);
         registrar.playToClient(Payloads.WorthData.TYPE, Payloads.WorthData.CODEC);
+        registrar.playToClient(PodPayloads.PodsData.TYPE, PodPayloads.PodsData.CODEC);
+        registrar.playToClient(PodPayloads.PodPlayers.TYPE, PodPayloads.PodPlayers.CODEC);
         registrar.playToServer(Payloads.NewsRequest.TYPE, Payloads.NewsRequest.CODEC,
                 (p, ctx) -> MarketSync.handleNews((ServerPlayer) ctx.player(), p));
         registrar.playToServer(Payloads.SearchRequest.TYPE, Payloads.SearchRequest.CODEC,
@@ -91,5 +95,13 @@ public class StockMarketNeoForge {
                 (p, ctx) -> MarketSync.handleAlert((ServerPlayer) ctx.player(), p));
         registrar.playToServer(Payloads.RecurringRequest.TYPE, Payloads.RecurringRequest.CODEC,
                 (p, ctx) -> MarketSync.handleRecurring((ServerPlayer) ctx.player(), p));
+        registrar.playToServer(PodPayloads.PodsRequest.TYPE, PodPayloads.PodsRequest.CODEC,
+                (p, ctx) -> PodSync.handleRequest((ServerPlayer) ctx.player()));
+        registrar.playToServer(PodPayloads.PodEdit.TYPE, PodPayloads.PodEdit.CODEC,
+                (p, ctx) -> PodSync.handleEdit((ServerPlayer) ctx.player(), p));
+        registrar.playToServer(PodPayloads.PodAction.TYPE, PodPayloads.PodAction.CODEC,
+                (p, ctx) -> PodSync.handleAction((ServerPlayer) ctx.player(), p));
+        registrar.playToServer(PodPayloads.PrizeItem.TYPE, PodPayloads.PrizeItem.CODEC,
+                (p, ctx) -> PodSync.handlePrizeItem((ServerPlayer) ctx.player(), p));
     }
 }

@@ -5,13 +5,15 @@ A Minecraft mod for **Fabric and NeoForge** (Minecraft 26.3) that lets players t
 - Live prices from **Finnhub** (with its live trade stream), with **Alpaca** as a fallback
 - Only the server talks to the market data APIs, using the server owner's free API key. Players never need a key
 - Virtual US dollar accounts, with an **emerald bank** to turn profits into emeralds and back
-- A **Phone** for quick trades anywhere, and a **Computer** block with its own desktop: a **Stock Market** app with a full split-screen trading desk, a **Leaderboard** with the richest players and the biggest winners and losers, and **Settings** for the theme (Windows XP, Dark or Light) and window size
+- A **Phone** for quick trades anywhere, and a **Computer** block with its own desktop: a **Stock Market** app with a full split-screen trading desk, a **Leaderboard** with the richest players and the biggest winners and losers, a **Competitions** app for season pods, and **Settings** for the theme (Windows XP, Dark or Light) and window size
 - **265 popular stocks and funds** to browse in 14 sectors (Tech, Chips, Games, Media, Shopping, Food, Finance, Crypto, Health, Energy, Industry, Cars, Travel, Funds), and any other US ticker by search
 - Buy by dollar amount (`$250` buys part of a share) or by shares
 - **Limit orders**: buy at or below your price, or sell at or above it, until the market closes or for up to 72 hours. One placed while the market is closed starts at the next open (Monday morning on a weekend). They fill even while you're offline
 - **Stop-loss orders**: protect shares you own. A stop sells them if the price falls to your stop, and a **trailing stop** follows the price up and sells if it falls a set percent from its high. Stops last until you cancel them and work while you're offline
 - **Dividends and stock splits**: stocks you hold pay their real dividends as virtual cash, and a split adjusts your shares, orders and alerts by itself
 - **Price alerts** ("tell me when NVDA hits $200" or "moves 5% in a day") and **recurring buys** ("$100 of SPY every Monday"). Both work while you're offline
+- **Season pods**: private competitions with your friends. Everyone starts with the same cash in a separate season account, and the highest net worth at the end wins. The creator picks the exact start and end, the starting cash (up to $1,000,000), the trading rules, and rewards like items or cash. A season can come back by itself, and server admins can run seasons for the whole server
+- **Selling short**: sell borrowed shares and buy them back later, hoping the price falls. A limit, a warning and an automatic buyback keep a bad short from taking more than the account has
 - A **net worth chart** over a week, a month or since you started, and **key stats** for every stock: market cap, P/E, volume and the 52-week range
 - A **News** tab with the day's top gainers and losers, the latest market headlines, and a search for any stock's headlines
 - A smart search that finds a stock by ticker or company name, even when it's misspelled
@@ -25,8 +27,8 @@ This mod is a game. No real money goes in or out, ever:
 
 - It only **reads** prices. All network requests go through one place that allows only GET requests to Finnhub's quote, market-status, symbol-list, company-metrics and news endpoints and Alpaca's snapshot, price-history, news, top-movers, corporate-actions (dividends and splits), asset-list and clock endpoints. Order, position and account endpoints are refused, and a unit test checks this.
 - Use free Alpaca **paper** keys. Even with live brokerage keys, the mod has no code that can place an order.
-- Every trade only changes numbers saved in the world's `accounts.json`. There's no store, no real-money purchase, and no way to cash out. Emeralds are the only in-game item that converts to dollars.
-- Limit orders, stops and recurring buys are virtual too: they wait in `accounts.json` and fill against the same live prices as any other trade. Nothing is ever sent to a broker.
+- Every trade only changes numbers saved in the world's `accounts.json` (`pods.json` for season accounts). There's no store, no real-money purchase, and no way to cash out. Emeralds are the only in-game item that converts to dollars.
+- Limit orders, stops, recurring buys and short sales are virtual too: they are kept in the same files and fill against the same live prices as any other trade. Nothing is ever sent to a broker.
 
 ## Installing
 
@@ -70,6 +72,11 @@ Once the server has a key, every player on it sees live prices. Players never ne
   "allowStopOrders": true,
   "maxStopDays": 0,
   "maxTrailPercent": 50,
+  "allowShortSelling": true,
+  "maxShortPercent": 100,
+  "shortBorrowFees": true,
+  "allowPods": true,
+  "maxPodsPerPlayer": 3,
   "dividendsAndSplits": true,
   "allowPriceAlerts": true,
   "maxPriceAlerts": 20,
@@ -100,6 +107,10 @@ Once the server has a key, every player on it sees live prices. Players never ne
 | `allowStopOrders` | Lets players set stop-losses and trailing stops. Turning it off takes them out of the order menu; stops already open still sell or end. |
 | `maxStopDays` | Longest a stop can stay open, in days (0 to 365). `0` lets stops last until the player cancels them. |
 | `maxTrailPercent` | Widest trailing stop, in percent under the high (1 to 90). The tightest is 1%. |
+| `allowShortSelling` | Lets players sell short with their main account. Turning it off only stops new shorts; ones already open can still be covered. |
+| `maxShortPercent` | Most a main account can be short when it sells short, in percent of its net worth (1 to 200). |
+| `shortBorrowFees` | Charges main accounts a nightly fee for borrowed shares (see [Selling short](#selling-short)). |
+| `allowPods`, `maxPodsPerPlayer` | Lets players make season pods, and how many each player can have open or running at once (1 to 20). Every pod has its own rules, so the three options above don't apply to season accounts. Turning it off only stops new pods, and the next season of pods that repeat. Server seasons, which admins set up, work either way. |
 | `dividendsAndSplits` | Pays dividends and applies stock splits. Needs Alpaca keys; with only a Finnhub key nothing happens. Only ones that take effect after the world first ran this version count. |
 | `allowPriceAlerts`, `maxPriceAlerts` | Lets players set price alerts, and how many each player can have (1 to 100). |
 | `allowRecurringBuys`, `maxRecurringBuys` | Lets players set up recurring buys, and how many each player can have (1 to 50). Turning it off pauses the ones already set up. |
@@ -114,7 +125,9 @@ Your API keys stay on the server. They are never sent to players.
 - The button at the top shows what you're browsing (**All stocks**, a sector, or a list like **★ Favorites**). Tap it to pick a sector or one of your lists.
 - A search box (a company name or ticker; close misspellings work too) and filters: **All**, **▲** gaining, **▼** falling and **Mine**, plus **Orders** for your open limit orders and stops (tap ✕ to cancel one). Drag a list up or down to scroll it. A gold shield next to a stock you own means it has a stop-loss.
 - **Mine** shows how many shares you own of each stock, your gain in dollars and percent, today's change for your whole portfolio, and your total gain at the bottom.
-- Click a column header to sort, and click a stock to open its page: what you own, what you paid, what it's worth now, its open orders and stops, and Buy and Sell. Tap ☆ next to its name to add it to ★ Favorites. The **In $ / Shares** button switches between a dollar amount and a number of shares, and the **Market ▾** menu switches between trading now, placing a limit order and setting a **Stop-loss**. The Phone sets plain stops; trailing stops are on the Computer and in commands.
+- Click a column header to sort, and click a stock to open its page: what you own, what you paid, what it's worth now, its open orders and stops, and Buy and Sell. Tap ☆ next to its name to add it to ★ Favorites. The **In $ / Shares** button switches between a dollar amount and a number of shares, and the **Market ▾** menu switches between trading now, placing a limit order and setting a **Stop-loss**. The Phone sets plain stops; trailing stops are on the Computer and in commands. For a stock you don't own, the second button is **Short**, and for one you're short the buttons are **Short** and **Cover** (see [Selling short](#selling-short)).
+- The little present next to the list button opens your [rewards](#rewards). A red number shows how many stacks are waiting.
+- While you're in a season, the line at the bottom switches between your main account and your season accounts.
 
 ```
  . G .     G = glass pane
@@ -124,7 +137,7 @@ Your API keys stay on the server. They are never sent to players.
 
 All of the mod's items are in the **Stock Market** creative tab.
 
-**Computer**: place it and right-click it. It opens a desktop with icons for **Stock Market**, **Leaderboard**, **News**, **Bank** and **Settings**, and a taskbar along the bottom with an **Apps** menu, a button for each app, a **⚙** gear for Settings, the market status and a clock. Click an icon or a taskbar button to switch apps; **_** or **✕** on a window goes back to the desktop.
+**Computer**: place it and right-click it. It opens a desktop with icons for **Stock Market**, **Leaderboard**, **Competitions**, **Rewards**, **News**, **Bank** and **Settings**, and a taskbar along the bottom with an **Apps** menu, a button for each app, a **⚙** gear for Settings, the market status and a clock. Click an icon or a taskbar button to switch apps; **_** or **✕** on a window goes back to the desktop.
 
 The **Stock Market** app has five tabs, with a trade ticket on the right that stays open while you browse:
 
@@ -140,7 +153,7 @@ The **Stock Market** app has five tabs, with a trade ticket on the right that st
  I R I     I = iron ingot, R = redstone
 ```
 
-The ticket shows the price, today's open, high, low and previous close, a chart with **1D, 1W, 1M and 1Y** tabs, your position and gain, and Buy, Sell and Sell all buttons. The **In $ / Shares** button sets what you type: `250` in dollar mode buys $250 worth (a part of a share is fine), and in share mode buys 250 shares. The **Market ▾** menu picks **Market** (trade now), **Limit** (wait for your price), **Stop-loss**, **Trailing stop**, **Price alert** or **Recurring buy** (see [Limit orders](#limit-orders), [Stop-loss orders](#stop-loss-orders) and [Price alerts and recurring buys](#price-alerts-and-recurring-buys)). Click the numbers under the chart to switch between today's prices and **key stats**: market cap, P/E, volume and the 52-week low and high. Hover them for the full list. A dash means the server's data plan doesn't have that number: market cap and P/E come from Finnhub, and today's volume from Alpaca, about 15 minutes behind. Under your position, a shield line shows your stop on that stock with ✕ to cancel it, or **+ Add stop** when it has none. Click ☆ next to the symbol to add the stock to ★ Favorites. Click the chart to open it in a larger window that you can drag, resize and close; hover it to read the price at any point.
+The ticket shows the price, today's open, high, low and previous close, a chart with **1D, 1W, 1M and 1Y** tabs, your position and gain, and Buy, Sell and Sell all buttons (**Buy** and **Short** for a stock you don't own, and **Short**, **Cover** and **Cover all** for one you're short). The **In $ / Shares** button sets what you type: `250` in dollar mode buys $250 worth (a part of a share is fine), and in share mode buys 250 shares. The **Market ▾** menu picks **Market** (trade now), **Limit** (wait for your price), **Stop-loss**, **Trailing stop**, **Price alert** or **Recurring buy** (see [Limit orders](#limit-orders), [Stop-loss orders](#stop-loss-orders) and [Price alerts and recurring buys](#price-alerts-and-recurring-buys)). Click the numbers under the chart to switch between today's prices and **key stats**: market cap, P/E, volume and the 52-week low and high. Hover them for the full list. A dash means the server's data plan doesn't have that number: market cap and P/E come from Finnhub, and today's volume from Alpaca, about 15 minutes behind. Under your position, a shield line shows your stop on that stock with ✕ to cancel it, or **+ Add stop** when it has none. Click ☆ next to the symbol to add the stock to ★ Favorites. Click the chart to open it in a larger window that you can drag, resize and close; hover it to read the price at any point.
 
 Charts use Alpaca's free historical data when the server has Alpaca keys (1D uses 1-minute bars). The small charts in the Market list use Alpaca too: the latest session in 5-minute bars, so they match the big 1D chart, and at night and on weekends they keep showing the last session. With only a Finnhub key (Finnhub's free plan has no history), 1D and the small charts come from prices the server samples every minute, and 1W, 1M and 1Y fill in from one price per day recorded by the server. While the market is open, the last point of the 1D chart and of the small charts is the live price.
 
@@ -152,7 +165,11 @@ Charts use Alpaca's free historical data when the server has Alpaca keys (1D use
 - **Winners**: the players who are up, biggest first.
 - **Losers**: the players who are down, biggest loss first.
 
-On Winners and Losers, the **Dollars / Percent** switch (or a click on the **Profit** or **Return** header) ranks by dollars made or lost, or by percent return. Profit is what trading made: gains locked in by selling, plus the gain on stocks still held. Return is that profit as a percent of what the player put in (starting cash plus emeralds deposited, minus emeralds taken out), so a small account that doubled beats a big one that grew a little. Players who are offline count too. If you're not in the top 10, your own row shows below it. It updates every few seconds while it's open, and `/stock top` shows the net worth board in chat.
+On Winners and Losers, the **Dollars / Percent** switch (or a click on the **Profit** or **Return** header) ranks by dollars made or lost, or by percent return. Profit is what trading made: gains locked in by selling, plus the gain on stocks still held. Return is that profit as a percent of what the player put in (starting cash plus emeralds deposited, minus emeralds taken out), so a small account that doubled beats a big one that grew a little. Players who are offline count too. Only main accounts count: season accounts have their own standings in Competitions. If you're not in the top 10, your own row shows below it. It updates every few seconds while it's open, and `/stock top` shows the net worth board in chat.
+
+**Competitions**: your season pods, and the form to start one (see [Season pods](#season-pods)). Its icon shows how many invitations and rewards are waiting for you.
+
+**Rewards**: an inventory with the items you won, to take out (see [Rewards](#rewards)).
 
 **Settings** (the ⚙ gear on the taskbar, or the Settings icon): pick the Computer's **theme**, **Windows XP** (blue title bars and a green Apps button over a hillside), **Dark** (a night sky) or **Light**, and its **window size**: **Full screen** fills the screen above the taskbar, and smaller sizes (like `1260 × 756`) work like a lower screen resolution, with text kept sharp. Your own Minecraft GUI scale comes back when you leave the Computer, and the Phone keeps its own look. Settings are saved on your computer in `config/stockmarket-computer.json`, so they apply on every world and server.
 
@@ -186,6 +203,69 @@ A stop-loss protects shares you own: if the price falls to your stop, they sell.
 - Stops are checked once a second while trading is allowed, and they sell **while you're offline**. You get a chat message when one sells, or a "While you were away" summary when you next join. Sales show as **Stop sell** in the Bank tab.
 
 You can also use commands: `/stock stop AAPL all at 150` (until you cancel it), `/stock stop AAPL 5 at 150 for 72h`, `/stock trail NVDA all 10%`, `/stock orders` and `/stock cancel <number|all>`.
+
+## Selling short
+
+Selling short is a bet that a price falls: you sell shares you borrowed, and buy them back later to return them (that's called covering). If the price fell in between, you keep the difference. If it rose, you pay it.
+
+With **Market** picked in the ticket's order menu, press **Short** on a stock you don't own, and **Cover** or **Cover all** to buy the shares back. The Phone has the same buttons, and in chat it's `/stock short TSLA 10` and `/stock cover TSLA all`.
+
+- **The money from the sale is set aside** until you cover, so your cash doesn't go up when you open a short. Shorts show in the Portfolio in gold, with a minus.
+- **The limit**: you can be short at most 100% of your net worth when you open a short. With a net worth of $10,000, that's $10,000 of stock. A server can change it with `maxShortPercent`, and a pod's creator picks it for the season.
+- **The safeguard**: a price can rise without end, so a short can lose more than it was worth. You get a warning when your net worth falls under 40% of what you're short. Under 30%, the market buys shares back for you until you're at 50% again, selling stocks you own if your cash isn't enough. This also happens while you're offline, and your balance never goes under $0.
+- **Borrow fees**: borrowed shares cost a small fee every night, taken from your cash: the value of the shares × the yearly rate ÷ 360. Easy-to-borrow stocks cost 0.3% a year. Hard-to-borrow ones cost 3% to 120%, the smaller the company the more. The rate shows in the ticket before you sell. No free data source has real borrow rates, so these are **simulated**. Which stocks are hard to borrow comes from Alpaca's stock list when the server has Alpaca keys, and from the company's size otherwise.
+- **Dividends** work the other way around: whoever is short a stock on its ex-dividend date pays the dividend.
+- You can't own a stock and be short it at the same time. Sell your shares first, or cover first. Limit orders, stops and recurring buys don't open or cover shorts.
+
+## Season pods
+
+A pod is a group of players who trade one season against each other. Everyone gets a **season account** with the same starting cash, apart from their main account, and the highest net worth at the end wins. Your main account is never touched, and season cash never goes into it.
+
+Open **Competitions** on a Computer and click **New pod**. Anyone can make one. You pick:
+
+| Setting | |
+|---|---|
+| **Name** | Up to 24 characters |
+| **Starts** and **Ends** | An exact date and time, in your own time zone, up to a year ahead and up to a year long. The picker has buttons for the market's open and close and shows the time in New York. |
+| **Lasts, repeats** | The first button sets the end for you: a day, a week, a month and so on. The second one makes the season [come back by itself](#seasons-that-repeat) |
+| **Starting cash** | $100 to $1,000,000 (default $50,000) |
+| **Trading** | **Regular hours**, **Extended hours** (also 4:00 to 9:30 AM and 4:00 to 8:00 PM New York time), or **Any time** |
+| **Short limit** | How much an account can be short, from 0% (off) to 200% of its net worth (default 100%) |
+| **Borrow fees** | The nightly fee for shares sold short, on or off |
+| **Day trade rule** | The classic pattern day trader rule, on or off: while an account is under $25,000, it can get into a stock and out of it on the same day only 3 times in 5 business days. A stop or limit order that would break it waits for the next trading day |
+
+- **Invite players** is a button in the form and on the pod's **Players** tab. It opens a list of everyone who has played on the server, with players who are online first. Type to search (part of a name or a typo is fine), and click a name to invite them. A notification tells you it worked. Players you pick before the pod is made are invited as soon as you create it. They can answer in the app or in chat, also if they were offline when you invited them. An invitation lasts 1 day. After that you get a message, and can invite them again. A pod can have up to 50 players.
+- **Rewards** for 1st, 2nd and 3rd place are yours to give: cash from your main account, and up to 5 stacks of items from your inventory for each place. They leave your account and inventory right away and are kept safe for the winners. You can take them back until the season starts, and add more until it ends. A reward for a place nobody took comes back to you.
+- You can change everything until the season starts. Once everyone is in, **Start now** starts it early. Nobody can join after the start.
+- **During the season**, press **Use account** to trade with your season account. The Stock Market app and the Phone then show that account, and the button with its name switches back and forth. `/stock` commands use it too. Orders, stops, alerts and recurring buys work the same in both accounts, also while you're not using them. The emerald bank only works with your main account.
+- **Standings** update every few seconds. **Give up** leaves the season for good.
+- **At the end**, the latest prices decide the places, and everyone is told how they did, also players who were offline. Cash rewards go into the winner's main account. Items wait in your [rewards](#rewards). A finished pod stays in the list for 90 days (the last 10, for one that repeats).
+
+In extended hours and at night, prices may hardly move: free price feeds cover little of that time.
+
+### Rewards
+
+Items you win, or get back from a cancelled pod, wait in your **Rewards** inventory. Open it with the **Rewards** icon on the Computer, the little present on the Phone, **Open** in Competitions, or `/stock pod rewards`. It works like a chest you can only take things out of: click or shift-click items, or press **Take all**. What you leave stays there for as long as you like. If there's more than fits on one page, the next items show up once the page is empty.
+
+### Seasons that repeat
+
+Set **Repeats** when you make a pod, or click it on the **Rules** tab later: back to back, or every day, week, 2 weeks, month or 3 months. When a season ends, the next one is set up with the same rules, length and time of day.
+
+- Times are counted from start to start, so a season can't be longer than its repeat. A season planned for weekdays moves off weekends, and one that would run into the next ends before it. If the server was off for a whole season, it moves on to the next time.
+- Everyone who didn't give up is in the next season too. They're told when it starts, and can leave before then.
+- Rewards come from you, so add new ones for each season.
+- While a season is on, click **Next season** on the Rules tab to change the one after it: its times, cash and rules.
+- It stops when you turn Repeats off, cancel the pod, or give up.
+
+### Server seasons
+
+Server admins (ops) also see a **Server season** button in Competitions. It makes a season for everyone on the server, with the same settings as a pod. It repeats every month unless you pick something else.
+
+- Only admins see it at first. Add rewards, then press **Invite all** on its **Players** tab. Everyone online gets a message with Accept and Decline, and others are asked when they join the server. Nobody is added by themself. If you forget, it's announced when it starts.
+- Players can also join while the season is on, with the same starting cash. Someone who gives up can't come back until the next one. Up to 1,000 players can join.
+- The server gives the rewards: cash isn't taken from anyone, and items are copied from your inventory, so you keep yours. They stay for every season until you change them.
+- When a season ends and it repeats, everyone is invited to the next one, and answers again.
+- Any admin can change, start or cancel it, also one that another admin made.
 
 ## Price alerts and recurring buys
 
@@ -226,6 +306,8 @@ Players get new prices every few seconds (`clientSyncIntervalSeconds`). The smal
 | `/stock list [sector]` (or `/stocks`) | Featured stocks, or one sector, e.g. `/stock list games` |
 | `/stock buy <symbol> <amount>` | Amount is shares (`10`, `2.5`), dollars (`$500`) or `all` |
 | `/stock sell <symbol> <amount>` | Same amounts as buy |
+| `/stock short <symbol> <amount>` | Sell borrowed shares of a stock you don't own. `all` goes up to your limit |
+| `/stock cover <symbol> <amount>` | Buy back shares you sold short, e.g. `/stock cover TSLA all` |
 | `/stock limit buy\|sell <symbol> <amount> at <price> [for <hours>h]` | Place a limit order, e.g. `/stock limit buy AAPL $500 at 180 for 16h`. Without a time it lasts until the close |
 | `/stock stop <symbol> <shares\|all> at <price> [for <hours>h]` | Set a stop-loss, e.g. `/stock stop AAPL all at 150`. Without a time it lasts until you cancel it |
 | `/stock trail <symbol> <shares\|all> <percent> [for <hours>h]` | Set a trailing stop, e.g. `/stock trail NVDA all 10%` |
@@ -233,6 +315,14 @@ Players get new prices every few seconds (`clientSyncIntervalSeconds`). The smal
 | `/stock alert <symbol> <price\|percent>` | Set a price alert, e.g. `/stock alert NVDA 200` or `/stock alert NVDA 5%`. `/stock alert` alone lists yours |
 | `/stock recurring <symbol> <dollars> <schedule>` | Set up a recurring buy, e.g. `/stock recurring SPY 100 monday`, `daily` or `monthly 15`. `/stock recurring` alone lists yours |
 | `/stock orders` | Your open limit orders and stops, with a [cancel] button |
+| `/stock pod` | Your season pods, with buttons to answer invitations and switch accounts |
+| `/stock pod create <days> <name>` | Make a pod with the usual rules that starts in 24 hours, e.g. `/stock pod create 30 Winter Cup`. Change its times, rules and rewards on a Computer |
+| `/stock pod invite <player> [pod]` | Invite a player. A pod can be given by its number or its name |
+| `/stock pod accept\|decline\|leave\|start\|cancel <pod>` | Answer an invitation, leave a pod, or start or cancel your own |
+| `/stock pod use <pod\|main>` | Trade with a season account, or go back to your main one |
+| `/stock pod standings [pod]` | Who is winning |
+| `/stock pod rewards` | Open the inventory with items you won |
+| `/stock pod claim` | Put items you won straight into your inventory |
 | `/stock cancel <number\|all>` | Cancel a limit order, stop, alert or recurring buy by its number, or `all` limit orders and stops |
 | `/stock portfolio [player]` | Holdings, value, and profit or loss |
 | `/stock balance` | Cash and net worth |
@@ -247,14 +337,17 @@ Players get new prices every few seconds (`clientSyncIntervalSeconds`). The smal
 | `/stock admin give\|take <player> <dollars>` | Adjust a balance (ops) |
 | `/stock admin reset <player>` | Reset an account to the starting balance (ops) |
 | `/stock admin watch add\|remove <symbol>` | Change the tracked list (ops) |
+| `/stock admin pod list` | Every pod on the server (ops) |
+| `/stock admin pod cancel <number>` | Cancel any pod and give its rewards back to its creator (ops) |
 
 ## How it works
 
 - `PriceService` runs on background threads on the server. It polls the REST API, listens to the Finnhub websocket, and keeps the latest quote per symbol. If no provider answers, it shows the last known price, which is also saved to `prices.json` so it survives restarts.
 - Trades run on the server thread against the cached price, so every fill is atomic. The server checks everything again, whatever the client sends.
-- `OrderService` checks every open limit order and stop once a second: it fills limit orders whose price was reached, moves trailing stops up with new highs, sells stops whose price was reached, and ends the ones that ran out of time. The built-in stock list and sectors are in `common/src/main/resources/com/surilexa/stockmarket/market/catalog.json`.
+- `OrderService` checks every open limit order and stop once a second: it fills limit orders whose price was reached, moves trailing stops up with new highs, sells stops whose price was reached, and ends the ones that ran out of time. It also charges borrow fees and buys back shorts an account can't carry any more. The built-in stock list and sectors are in `common/src/main/resources/com/surilexa/stockmarket/market/catalog.json`.
+- `PodService` starts and ends seasons on time, also while nobody is online as long as the server runs, and pays out the rewards. A season that ended while the server was off is settled when it starts again. When a season that repeats ends, it sets up the next one. Each season account is an account like any other, with the pod's rules instead of the server's.
 - Prices and each player's portfolio are sent to clients with the mod through custom network packets, every few seconds while prices change. The Leaderboard is worked out on the server from every account (at most once every 5 seconds), and for each board only the top 10 plus the asking player's own row are sent.
-- Data is stored in `<world>/data/stockmarket/`: `accounts.json` (including each player's last 50 actions), `prices.json`, `prices-today.json` (today's chart samples), `prices-daily.json` (one price a day for longer charts), `symbols.json` (company names for search), `net-worth.json` (net worth charts), `corporate-actions.json` (dividends and splits) and an append-only `trades.csv`.
+- Data is stored in `<world>/data/stockmarket/`: `accounts.json` (including each player's last 50 actions), `prices.json`, `prices-today.json` (today's chart samples), `prices-daily.json` (one price a day for longer charts), `symbols.json` (company names for search), `net-worth.json` (net worth charts), `corporate-actions.json` (dividends and splits), `borrow.json` (which stocks are hard to borrow), `pods.json` (season pods with their accounts and rewards), and the append-only `trades.csv` and `season-trades.csv`.
 
 ## Building
 

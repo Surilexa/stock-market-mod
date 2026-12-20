@@ -27,20 +27,14 @@ public final class ServerHooks {
         AccountStore.open(dir);
         startPrices(server);
         MarketSync.reset();
+        com.surilexa.stockmarket.pod.PodService.reset();
         running = true;
     }
 
-    /** Starts price fetching, including every stock someone owns or has an order for. */
+    /** Starts price fetching, including every stock someone owns, is short or has an order for. */
     private static void startPrices(MinecraftServer server) {
         PriceService.start(dataDir(server));
-        java.util.Set<String> owned = new java.util.LinkedHashSet<>();
-        AccountStore.get().all().values().forEach(a -> {
-            owned.addAll(a.positions.keySet());
-            a.orders.forEach(o -> owned.add(o.symbol));
-            a.alerts.forEach(o -> owned.add(o.symbol));
-            a.recurring.forEach(o -> owned.add(o.symbol));
-        });
-        PriceService.get().track(owned);
+        PriceService.get().track(com.surilexa.stockmarket.trade.OrderService.allSymbols());
     }
 
     public static void onServerStopping(MinecraftServer server) {

@@ -80,6 +80,21 @@ public final class StatsService {
         return future;
     }
 
+    /** A company's size in dollars if it was looked up before, otherwise 0. */
+    double marketCap(String symbol) {
+        Cached<Company> company = companies.get(symbol);
+        return company == null ? 0 : company.value().marketCap();
+    }
+
+    /** Looks up the company's numbers in the background, unless they're recent. */
+    CompletableFuture<Void> loadCompany(String symbol) {
+        Cached<Company> company = companies.get(symbol);
+        if (company != null && company.fresh(System.currentTimeMillis()) || !finnhub.isConfigured()) {
+            return CompletableFuture.completedFuture(null);
+        }
+        return CompletableFuture.runAsync(() -> company(symbol), executor);
+    }
+
     static Stats merge(String symbol, Company c, Year y) {
         return new Stats(symbol, c.marketCap(), c.pe(), c.yearHigh() > 0 ? c.yearHigh() : y.high(),
                 c.yearLow() > 0 ? c.yearLow() : y.low(), y.volume(), y.averageVolume() > 0 ? y.averageVolume() : c.averageVolume(),

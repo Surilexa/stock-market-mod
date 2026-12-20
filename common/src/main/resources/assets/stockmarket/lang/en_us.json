@@ -6,6 +6,9 @@
   "screen.stockmarket.buy": "Buy",
   "screen.stockmarket.sell": "Sell",
   "screen.stockmarket.sell_all": "Sell all",
+  "screen.stockmarket.short": "Short",
+  "screen.stockmarket.cover": "Cover",
+  "screen.stockmarket.cover_all": "Cover all",
   "screen.stockmarket.set_stop": "Set stop",
   "screen.stockmarket.stop_all": "Stop all",
   "screen.stockmarket.set_alert": "Set alert",
@@ -18,6 +21,8 @@
   "screen.stockmarket.waiting": "Connecting...",
   "screen.stockmarket.open": "MARKET OPEN",
   "screen.stockmarket.closed": "MARKET CLOSED",
+  "screen.stockmarket.pre_market": "PRE-MARKET",
+  "screen.stockmarket.after_hours": "AFTER HOURS",
   "screen.stockmarket.no_prices": "No prices yet. The server owner needs to add a market data API key.",
   "screen.stockmarket.pick": "Pick a stock on the left to trade it.",
   "screen.stockmarket.not_owned": "You don't own this stock",
@@ -52,6 +57,7 @@
   "screen.stockmarket.looking_up": "Looking up...",
   "screen.stockmarket.no_chart": "No chart data yet",
   "screen.stockmarket.exchange_off": "The emerald exchange is turned off on this server.",
+  "screen.stockmarket.exchange_season": "Emeralds only go in and out of your main account. Switch to it at the top of this window to exchange them.",
   "screen.stockmarket.no_activity": "No activity yet.",
   "screen.stockmarket.searching": "Searching...",
   "screen.stockmarket.tab.news": "News",
@@ -78,5 +84,6 @@
   "screen.stockmarket.limit_price.tip": "Your price per share. A buy fills at this price or lower; a sell fills at this price or higher.",
   "screen.stockmarket.desktop": "Computer",
   "screen.stockmarket.leaderboard": "Leaderboard",
+  "screen.stockmarket.competitions": "Competitions",
   "screen.stockmarket.settings": "Settings"
 }

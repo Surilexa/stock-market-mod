@@ -34,6 +34,16 @@ public final class Account {
     public Map<String, TreeMap<String, BigDecimal>> shareMarks = new TreeMap<>();
     /** Dividends and splits this account already had, with their dates. */
     public Map<String, String> appliedActions = new TreeMap<>();
+    /** Stocks sold short and not bought back yet. A stock is either owned or short, never both. */
+    public Map<String, ShortPosition> shorts = new TreeMap<>();
+    /** All borrow fees paid for shorts, in dollars. They're taken out of {@link #realizedProfit} too. */
+    public BigDecimal borrowFees = BigDecimal.ZERO;
+    /** Set when the player was warned about their shorts, until they're safe again. */
+    public boolean marginWarned;
+    /** New York dates of recent day trades. See {@link com.surilexa.stockmarket.trade.DayTrades}. */
+    public List<String> dayTrades = new ArrayList<>();
+    /** Stocks the account got into and not out of again, with the New York date, for counting day trades. */
+    public Map<String, String> openedOn = new TreeMap<>();
 
     public static final int HISTORY_LIMIT = 50;
     public static final int NOTICE_LIMIT = 20;
@@ -63,6 +73,38 @@ public final class Account {
         public BigDecimal averageCost() {
             return shares.signum() == 0 ? BigDecimal.ZERO
                     : costBasis.divide(shares, 4, java.math.RoundingMode.HALF_UP);
+        }
+    }
+
+    /** Borrowed shares that were sold and have to be bought back. */
+    public static final class ShortPosition {
+        /** Shares owed. */
+        public BigDecimal shares = BigDecimal.ZERO;
+        /** What selling them brought in, set aside until they're bought back. Not part of {@link #cash}. */
+        public BigDecimal proceeds = BigDecimal.ZERO;
+        /** The yearly borrow fee in percent, or 0 for none. */
+        public double rate;
+        /** The New York date that borrow fees are paid up to. */
+        public String feesThrough;
+        /** A part of a cent of fees that hasn't been charged yet. */
+        public BigDecimal feeCarry = BigDecimal.ZERO;
+        /** Borrow fees charged on this short so far. */
+        public BigDecimal fees = BigDecimal.ZERO;
+
+        /** The average price the shares were sold at. */
+        public BigDecimal averagePrice() {
+            return shares.signum() == 0 ? BigDecimal.ZERO : proceeds.divide(shares, 4, java.math.RoundingMode.HALF_UP);
+        }
+
+        /** Fills in what a damaged save lacks. False when there's no short left to keep. */
+        boolean repair() {
+            if (shares == null || shares.signum() <= 0) return false;
+            if (proceeds == null) proceeds = BigDecimal.ZERO;
+            if (feeCarry == null) feeCarry = BigDecimal.ZERO;
+            if (fees == null) fees = BigDecimal.ZERO;
+            if (!(rate >= 0)) rate = 0;
+            if (feesThrough != null && !feesThrough.matches("\\d{4}-\\d{2}-\\d{2}")) feesThrough = null;
+            return true;
         }
     }
 
@@ -207,7 +249,8 @@ public final class Account {
         return pos.shares.subtract(heldShares(symbol)).max(BigDecimal.ZERO);
     }
 
-    void sanitize() {
+    /** Fills in what an older or damaged save lacks. Call after loading. */
+    public void sanitize() {
         if (name == null) name = "";
         if (cash == null) cash = BigDecimal.ZERO;
         if (realizedProfit == null) realizedProfit = BigDecimal.ZERO;
@@ -234,6 +277,13 @@ public final class Account {
         shareMarks.values().removeIf(m -> m == null || m.containsValue(null));
         appliedActions = appliedActions == null ? new TreeMap<>() : new TreeMap<>(appliedActions);
         appliedActions.values().removeIf(java.util.Objects::isNull);
+        shorts = shorts == null ? new TreeMap<>() : new TreeMap<>(shorts);
+        shorts.entrySet().removeIf(e -> e.getValue() == null || !e.getValue().repair() || positions.containsKey(e.getKey()));
+        if (borrowFees == null) borrowFees = BigDecimal.ZERO;
+        dayTrades = dayTrades == null ? new ArrayList<>() : new ArrayList<>(dayTrades);
+        dayTrades.removeIf(java.util.Objects::isNull);
+        openedOn = openedOn == null ? new TreeMap<>() : new TreeMap<>(openedOn);
+        openedOn.values().removeIf(java.util.Objects::isNull);
         notices = notices == null ? new ArrayList<>() : new ArrayList<>(notices);
         notices.removeIf(java.util.Objects::isNull);
     }

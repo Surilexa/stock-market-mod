@@ -84,6 +84,7 @@ public final class LimitOrders {
         BigDecimal fee = config.commissionPerTrade;
 
         if (buy) {
+            if (account.shorts.containsKey(symbol)) return Placed.fail("You're short " + symbol + ". Cover it before you place an order to buy shares");
             BigDecimal available = account.availableCash();
             switch (amount.kind()) {
                 case SHARES -> {
@@ -112,7 +113,7 @@ public final class LimitOrders {
             }
         } else {
             Account.Position pos = account.positions.get(symbol);
-            if (pos == null || pos.shares.signum() <= 0) return Placed.fail("You don't own any " + symbol);
+            if (pos == null || pos.shares.signum() <= 0) return Placed.fail(Ledger.notOwned(account, symbol));
             BigDecimal free = account.availableShares(symbol);
             if (free.signum() <= 0) return Placed.fail("All your " + symbol + " shares are already held by your other orders");
             switch (amount.kind()) {

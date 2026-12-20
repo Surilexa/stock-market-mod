@@ -90,12 +90,8 @@ public final class RecurringBuys {
         }
         String schedule = parseSchedule(typedSchedule);
         if (schedule == null) return Added.fail("Pick a schedule: daily, a day like monday, or monthly (day 1 to 28)");
-        BigDecimal dollars;
-        try {
-            dollars = new BigDecimal(amount.trim().replace("$", "").replace(",", ""));
-        } catch (NumberFormatException e) {
-            return Added.fail("Enter a dollar amount, like $100");
-        }
+        BigDecimal dollars = Money.parse(amount);
+        if (dollars == null) return Added.fail("Enter a dollar amount, like $100");
         if (dollars.compareTo(BigDecimal.ONE) < 0) return Added.fail("A recurring buy has to be at least $1");
         if (dollars.compareTo(MAX_DOLLARS) > 0) return Added.fail("Amount is too large");
         Account.RecurringBuy buy = new Account.RecurringBuy();

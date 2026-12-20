@@ -5,6 +5,7 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.reflect.TypeToken;
 import com.surilexa.stockmarket.StockMarket;
 import com.surilexa.stockmarket.config.StockConfig;
+import com.surilexa.stockmarket.pod.Pods;
 
 import java.io.IOException;
 import java.io.Reader;
@@ -23,8 +24,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Every player's account, saved as JSON in {@code <world>/data/stockmarket/accounts.json}.
- * Accessed only from the server thread; file writes happen on a background thread.
+ * Every player's account, saved as JSON in {@code <world>/data/stockmarket/accounts.json}, and every
+ * pod with its season accounts, in {@code pods.json} next to it. Accessed only from the server
+ * thread; file writes happen on a background thread.
  */
 public final class AccountStore {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
@@ -36,6 +38,8 @@ public final class AccountStore {
     /** Net worth over time, in its own file because it grows with every day played. */
     private final Map<UUID, WorthHistory> worth = new HashMap<>();
     private boolean worthDirty;
+    private Pods pods = new Pods();
+    private boolean podsDirty;
     private final Set<UUID> changedSinceSync = new java.util.HashSet<>();
     private final ExecutorService io = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "StockMarket-Save");
@@ -100,6 +104,21 @@ public final class AccountStore {
         changedSinceSync.add(id);
     }
 
+    public Pods pods() {
+        return pods;
+    }
+
+    /** Call after changing anything about a pod, so it's saved. */
+    public void markPodsChanged() {
+        podsDirty = true;
+    }
+
+    /** Call after changing a season account: it's saved, and the player gets their portfolio again. */
+    public void markSeasonChanged(UUID id) {
+        podsDirty = true;
+        changedSinceSync.add(id);
+    }
+
     /** Returns and clears the players whose portfolio changed since the last call. */
     public Set<UUID> drainChanged() {
         Set<UUID> copy = Set.copyOf(changedSinceSync);
@@ -148,13 +167,40 @@ public final class AccountStore {
         }
     }
 
+    private Path podsFile() {
+        return dir.resolve("pods.json");
+    }
+
+    private void loadPods() {
+        if (!Files.exists(podsFile())) return;
+        try (Reader reader = Files.newBufferedReader(podsFile())) {
+            Pods saved = COMPACT.fromJson(reader, Pods.class);
+            if (saved != null) {
+                saved.sanitize();
+                pods = saved;
+            }
+        } catch (IOException | RuntimeException e) {
+            keepCorrupt(podsFile(), e);
+        }
+    }
+
     private Path file() {
         return dir.resolve("accounts.json");
+    }
+
+    private void keepCorrupt(Path file, Exception e) {
+        StockMarket.LOG.error("Could not read {}; a backup copy will be kept", file, e);
+        try {
+            Files.copy(file, dir.resolve(file.getFileName() + ".corrupt-" + System.currentTimeMillis()));
+        } catch (IOException ignored) {
+            // nothing more to do
+        }
     }
 
     private void load() {
         Path file = file();
         loadWorth();
+        loadPods();
         if (!Files.exists(file)) return;
         try (Reader reader = Files.newBufferedReader(file)) {
             Map<UUID, Account> saved = GSON.fromJson(reader, new TypeToken<Map<UUID, Account>>() {}.getType());
@@ -168,18 +214,14 @@ public final class AccountStore {
             }
             StockMarket.LOG.info("Loaded {} stock market accounts", accounts.size());
         } catch (IOException | RuntimeException e) {
-            StockMarket.LOG.error("Could not read {}; a backup copy will be kept", file, e);
-            try {
-                Files.copy(file, dir.resolve("accounts.json.corrupt-" + System.currentTimeMillis()));
-            } catch (IOException ignored) {
-                // nothing more to do
-            }
+            keepCorrupt(file, e);
         }
     }
 
     /** Saves in the background if anything changed. Call from the server thread. */
     public void saveIfDirty() {
         saveWorth();
+        savePods();
         if (!dirty) return;
         dirty = false;
         String json = GSON.toJson(accounts);
@@ -193,8 +235,16 @@ public final class AccountStore {
         io.execute(() -> write(worthFile(), json));
     }
 
+    private void savePods() {
+        if (!podsDirty) return;
+        podsDirty = false;
+        String json = COMPACT.toJson(pods);
+        io.execute(() -> write(podsFile(), json));
+    }
+
     private void saveNow() {
         saveWorth();
+        savePods();
         String json = GSON.toJson(accounts);
         dirty = false;
         io.execute(() -> write(file(), json));
@@ -207,18 +257,29 @@ public final class AccountStore {
             Files.writeString(tmp, json, StandardCharsets.UTF_8);
             Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException e) {
-            StockMarket.LOG.error("Could not save stock market accounts", e);
+            StockMarket.LOG.error("Could not save {}", file, e);
         }
     }
 
+    private static final String LOG_COLUMNS = "time,player,uuid,action,symbol,shares,price,total,cash_after";
+
     /** Appends one line to the trade log, {@code trades.csv}. */
     public void logTrade(String line) {
+        log("trades.csv", LOG_COLUMNS, line);
+    }
+
+    /** Appends one line to the log of trades in season accounts, {@code season-trades.csv}. It starts with the pod's name. */
+    public void logSeasonTrade(String line) {
+        log("season-trades.csv", "pod," + LOG_COLUMNS, line);
+    }
+
+    private void log(String name, String columns, String line) {
         io.execute(() -> {
             try {
                 Files.createDirectories(dir);
-                Path log = dir.resolve("trades.csv");
+                Path log = dir.resolve(name);
                 boolean fresh = !Files.exists(log);
-                String text = (fresh ? "time,player,uuid,action,symbol,shares,price,total,cash_after\n" : "") + line + "\n";
+                String text = (fresh ? columns + "\n" : "") + line + "\n";
                 Files.writeString(log, text, StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
             } catch (IOException e) {
                 StockMarket.LOG.warn("Could not write trade log", e);
