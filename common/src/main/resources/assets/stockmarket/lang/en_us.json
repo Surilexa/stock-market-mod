@@ -73,7 +73,6 @@
   "screen.stockmarket.tab.orders": "Orders",
   "screen.stockmarket.search_hint_short": "Search",
   "screen.stockmarket.search.tip": "Type a company or ticker, like nvidia, NVDA or bank of america. Close misspellings work too.",
-  "screen.stockmarket.limit.tip": "Click to pick the order type. Market trades right away at the current price. Limit waits for your price per share: buys at or below it, sells at or above it. Stop-loss and Trailing stop sell shares you own if the price falls. Price alert only sends you a message, and Recurring buy repeats a purchase on a schedule.",
   "screen.stockmarket.limit_price": "Limit price per share",
   "screen.stockmarket.closed_limit.tip": "The market is closed, so trades can't happen right now. Pick Limit from the Market menu to place an order that fills once the market opens and the price is right.",
   "screen.stockmarket.limit_off": "Limit orders and stops are turned off on this server.",

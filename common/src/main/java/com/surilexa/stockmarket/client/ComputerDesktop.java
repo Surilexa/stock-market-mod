@@ -5,7 +5,6 @@ import com.surilexa.stockmarket.network.Payloads;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 
@@ -16,8 +15,8 @@ import java.util.Locale;
 
 /**
  * The Computer's desktop look, shared by its screens: a blocky hillside wallpaper, a taskbar with
- * an Apps menu, a button per app, a Settings gear and a clock, and app windows with a title bar.
- * Switching apps switches screens; each one draws the same desktop behind its window. Colors come
+ * a power button, a button per app, an Apps menu, a Settings gear and a clock, and app windows with a title bar.
+ * Switching apps switches screens; each one draws the same desktop and the pinned windows behind its own. Colors come
  * from the {@link Theme} picked in Settings.
  */
 public final class ComputerDesktop {
@@ -26,6 +25,7 @@ public final class ComputerDesktop {
     public static final int TASKBAR_H = 16;
     public static final int TITLE_H = 14;
     private static final int APPS_W = 46;
+    private static final int POWER_W = 18;
     private static final int APP_BUTTON_W = 84;
     private static final int GEAR_W = 14;
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("h:mm a", Locale.US);
@@ -37,9 +37,15 @@ public final class ComputerDesktop {
     public static final int LEADERBOARD_BUTTON = 2;
     public static final int SETTINGS_BUTTON = 3;
     public static final int COMPETITIONS_BUTTON = 4;
+    public static final int POWER_BUTTON = 5;
     /** What a window's title bar button does. */
     public static final int MINIMIZE = 1;
     public static final int CLOSE = 2;
+    /** Fills the screen, or makes the window smaller again. */
+    public static final int RESIZE = 3;
+    /** Keeps the window on the screen, where it is. */
+    public static final int PIN = 4;
+    private static final int TITLE_BUTTON_W = 14;
 
     private ComputerDesktop() {}
 
@@ -102,14 +108,22 @@ public final class ComputerDesktop {
         g.fillGradient(0, y, w, h, Theme.BAR_TOP, Theme.BAR_BOTTOM);
         g.fill(0, y, w, y + 1, Theme.BAR_EDGE);
 
-        // Apps: a green button with a little emerald.
+        // Power, in the corner.
         int spot = at(w, h, mouseX, mouseY);
-        g.fillGradient(0, y + 1, APPS_W, h, spot == APPS_BUTTON || appsOpen ? Theme.START_HOT : Theme.START_TOP, Theme.START_BOTTOM);
-        g.fill(APPS_W - 1, y + 1, APPS_W, h, Theme.START_EDGE);
-        emerald(g, 6, y + 3);
-        g.text(font, "Apps", 17, y + 4, Theme.START_TEXT, Theme.SHADOW);
+        boolean overPower = spot == POWER_BUTTON;
+        g.fill(0, y + 1, POWER_W, h, overPower ? Theme.CLOSE_BUTTON_HOT : Theme.CLOSE);
+        g.fill(POWER_W - 1, y + 1, POWER_W, h, Theme.BAR_EDGE);
+        powerIcon(g, 4, y + 4, overPower ? 0xFFFFFFFF : Theme.BUTTON_GLYPH);
+        if (overPower) g.setTooltipForNextFrame(font, Component.literal("Turn the Computer off. Pinned windows are back next time"), mouseX, mouseY);
 
-        int bx = APPS_W + 6;
+        // Apps: a green button with a little emerald, next to the tray.
+        int ax = appsX(font, w);
+        g.fillGradient(ax, y + 1, ax + APPS_W, h, spot == APPS_BUTTON || appsOpen ? Theme.START_HOT : Theme.START_TOP, Theme.START_BOTTOM);
+        g.fill(ax, y + 1, ax + 1, h, Theme.START_EDGE);
+        emerald(g, ax + 6, y + 3);
+        g.text(font, "Apps", ax + 17, y + 4, Theme.START_TEXT, Theme.SHADOW);
+
+        int bx = POWER_W + 4;
         bx = appButton(g, font, bx, y, h, "Stock Market", App.STOCKS, active, mouseX, mouseY);
         bx = appButton(g, font, bx, y, h, "Leaderboard", App.LEADERBOARD, active, mouseX, mouseY);
         appButton(g, font, bx, y, h, "Competitions", App.COMPETITIONS, active, mouseX, mouseY);
@@ -140,6 +154,11 @@ public final class ComputerDesktop {
         return w - (font.width(LocalTime.now().format(CLOCK)) + GEAR_W + 16);
     }
 
+    /** Where the Apps button starts: right before the tray. */
+    private static int appsX(Font font, int w) {
+        return trayX(font, w) - APPS_W;
+    }
+
     private static int appButton(GuiGraphicsExtractor g, Font font, int x, int y, int h, String label, App app, App active,
                                  int mouseX, int mouseY) {
         boolean on = app == active;
@@ -147,6 +166,8 @@ public final class ComputerDesktop {
         g.fill(x, y + 2, x + APP_BUTTON_W, h - 1, on ? Theme.APP_ON : over ? Theme.APP_HOT : Theme.APP_IDLE);
         if (on && Theme.style() != Theme.Style.XP) g.fill(x, h - 2, x + APP_BUTTON_W, h - 1, Theme.APP_ON_EDGE);
         else g.fill(x, y + 2, x + APP_BUTTON_W, y + 3, on ? Theme.APP_ON_EDGE : Theme.APP_IDLE_EDGE);
+        // A line under an app that's on screen behind the one in use.
+        if (!on && ComputerScreen.onScreen(app) != null) g.fill(x + 3, h - 2, x + APP_BUTTON_W - 3, h - 1, Theme.ACCENT);
         switch (app) {
             case STOCKS -> chartIcon(g, x + 4, y + 4, 10, 8);
             case COMPETITIONS -> trophyIcon(g, x + 4, y + 4);
@@ -157,91 +178,101 @@ public final class ComputerDesktop {
     }
 
     /**
-     * What's under the mouse on the taskbar: {@link #APPS_BUTTON}, an app button,
-     * {@link #SETTINGS_BUTTON} or {@link #NOTHING}.
+     * What's under the mouse on the taskbar: {@link #POWER_BUTTON}, an app button,
+     * {@link #APPS_BUTTON}, {@link #SETTINGS_BUTTON} or {@link #NOTHING}.
      */
     public static int at(int w, int h, double mx, double my) {
         int y = h - TASKBAR_H;
         if (my < y || my >= h) return NOTHING;
-        if (mx >= 0 && mx < APPS_W) return APPS_BUTTON;
-        int bx = APPS_W + 6;
+        if (mx >= 0 && mx < POWER_W) return POWER_BUTTON;
+        Font font = Minecraft.getInstance().font;
+        int ax = appsX(font, w);
+        if (mx >= ax && mx < ax + APPS_W) return APPS_BUTTON;
+        int bx = POWER_W + 4;
         if (mx >= bx && mx < bx + APP_BUTTON_W) return STOCKS_BUTTON;
         bx += APP_BUTTON_W + 3;
         if (mx >= bx && mx < bx + APP_BUTTON_W) return LEADERBOARD_BUTTON;
         bx += APP_BUTTON_W + 3;
         if (mx >= bx && mx < bx + APP_BUTTON_W) return COMPETITIONS_BUTTON;
-        int tx = trayX(Minecraft.getInstance().font, w);
+        int tx = trayX(font, w);
         if (mx >= tx + 1 && mx < tx + GEAR_W + 1) return SETTINGS_BUTTON;
         return NOTHING;
     }
 
     /** The Apps menu: every app, then Shut down. Opens above the Apps button. */
-    public static DropdownMenu appsMenu(Font font, int w, int h, Minecraft mc, BlockPos pos, Screen from) {
+    public static DropdownMenu appsMenu(Font font, int w, int h, Minecraft mc, BlockPos pos, ComputerScreen from) {
         int news = ClientMarketData.podNews();
         int rewards = RewardsScreen.waiting();
         List<DropdownMenu.Option> options = List.of(
                 new DropdownMenu.Option("Stock Market", "", "Trade stocks with virtual money"),
+                new DropdownMenu.Option("Browse Stocks", "", "Every stock, by sector, and your own filters"),
                 new DropdownMenu.Option("Leaderboard", "", "The richest players, and the biggest winners and losers"),
                 new DropdownMenu.Option("Competitions", news == 0 ? "" : news + " new", "Trade a season against your friends, and win rewards"),
                 new DropdownMenu.Option("Rewards", rewards == 0 ? "" : rewards + " waiting", "Items you won, to take out"),
                 new DropdownMenu.Option("News", "", "Top movers and headlines"),
                 new DropdownMenu.Option("Bank", "", "Your cash, the emerald exchange and recent activity"),
                 new DropdownMenu.Option("Settings", "", "Theme and window size"),
-                new DropdownMenu.Option("Desktop", "", "Show the desktop"),
+                new DropdownMenu.Option("Desktop", "", "Show the desktop. Pinned windows stay"),
                 new DropdownMenu.Option("Shut down", "", "Close the Computer"));
-        return new DropdownMenu(0, h - TASKBAR_H, APPS_W, TASKBAR_H, options, -1, i -> {
+        return new DropdownMenu(appsX(font, w), h - TASKBAR_H, APPS_W, TASKBAR_H, options, -1, i -> {
             switch (i) {
                 case 0 -> mc.gui.setScreen(StockScreen.at(pos, null));
-                case 1 -> mc.gui.setScreen(new LeaderboardScreen(pos));
-                case 2 -> mc.gui.setScreen(new CompetitionsScreen(pos));
-                case 3 -> RewardsScreen.open();
-                case 4 -> mc.gui.setScreen(StockScreen.at(pos, "news"));
-                case 5 -> mc.gui.setScreen(StockScreen.at(pos, "bank"));
-                case 6 -> mc.gui.setScreen(new SettingsScreen(pos));
-                case 7 -> mc.gui.setScreen(new DesktopScreen(pos));
+                case 1 -> from.openBrowse();
+                case 2 -> mc.gui.setScreen(ComputerScreen.app(App.LEADERBOARD, pos));
+                case 3 -> mc.gui.setScreen(ComputerScreen.app(App.COMPETITIONS, pos));
+                case 4 -> RewardsScreen.open();
+                case 5 -> mc.gui.setScreen(StockScreen.at(pos, "news"));
+                case 6 -> mc.gui.setScreen(StockScreen.at(pos, "bank"));
+                case 7 -> mc.gui.setScreen(ComputerScreen.app(App.SETTINGS, pos));
+                case 8 -> from.showDesktop();
                 default -> from.onClose();
             }
         }, font, w, h);
     }
 
-    /** Switches to the app whose taskbar button was clicked. Returns false for any other spot. */
-    public static boolean openFromTaskbar(int spot, Minecraft mc, BlockPos pos, App active) {
-        if (spot == STOCKS_BUTTON && active != App.STOCKS) {
-            mc.gui.setScreen(StockScreen.at(pos, null));
-            return true;
-        }
-        if (spot == LEADERBOARD_BUTTON && active != App.LEADERBOARD) {
-            mc.gui.setScreen(new LeaderboardScreen(pos));
-            return true;
-        }
-        if (spot == COMPETITIONS_BUTTON && active != App.COMPETITIONS) {
-            mc.gui.setScreen(new CompetitionsScreen(pos));
-            return true;
-        }
-        if (spot == SETTINGS_BUTTON && active != App.SETTINGS) {
-            mc.gui.setScreen(new SettingsScreen(pos));
-            return true;
-        }
-        // Clicking the app that's already open shows the desktop, like minimizing it.
-        if (spot >= STOCKS_BUTTON && active != App.DESKTOP) {
-            mc.gui.setScreen(new DesktopScreen(pos));
-            return true;
-        }
-        return false;
-    }
-
     // ------------------------------------------------------------------------------------ windows
 
-    /** An app window's frame and title bar, with minimize and close buttons on the right. */
-    public static void drawWindowFrame(GuiGraphicsExtractor g, Font font, int x, int y, int w, int h, String title, int mouseX, int mouseY) {
+    /** The title bar's buttons from right to left. A window that fills the screen can't be anchored. */
+    private static int[] titleButtons() {
+        if (!ComputerSettings.fullScreen()) return new int[]{CLOSE, RESIZE, MINIMIZE, PIN};
+        return ComputerSettings.canShrink() ? new int[]{CLOSE, RESIZE, MINIMIZE} : new int[]{CLOSE, MINIMIZE};
+    }
+
+    /** An app window's frame and title bar, with its buttons on the right. {@code pinned} is whether it's anchored. */
+    public static void drawWindowFrame(GuiGraphicsExtractor g, Font font, int x, int y, int w, int h, String title, boolean pinned, int mouseX, int mouseY) {
+        int[] buttons = titleButtons();
         g.outline(x - 1, y - 1, w + 2, h + 2, Theme.FRAME);
         g.fillGradient(x, y, x + w, y + TITLE_H, Theme.TITLE_TOP, Theme.TITLE_BOTTOM);
         g.fill(x, y, x + w, y + 1, Theme.TITLE_SHINE);
         if (Theme.style() != Theme.Style.XP) g.fill(x, y + TITLE_H - 1, x + w, y + TITLE_H, Theme.BORDER);
-        g.text(font, font.plainSubstrByWidth(title, w - 40), x + 6, y + 3, Theme.TITLE_TEXT, Theme.SHADOW);
+        g.text(font, font.plainSubstrByWidth(title, w - 12 - buttons.length * TITLE_BUTTON_W), x + 6, y + 3, Theme.TITLE_TEXT, Theme.SHADOW);
         int button = windowButtonAt(x, y, w, mouseX, mouseY);
-        titleButton(g, font, x + w - 29, y + 2, "_", button == MINIMIZE, false);
-        titleButton(g, font, x + w - 15, y + 2, "\u2715", button == CLOSE, true);
+        boolean full = ComputerSettings.fullScreen();
+        for (int i = 0; i < buttons.length; i++) {
+            int bx = x + w - 15 - i * TITLE_BUTTON_W;
+            boolean hover = button == buttons[i];
+            titleButton(g, font, bx, y + 2, buttons[i] == MINIMIZE ? "_" : buttons[i] == CLOSE ? "\u2715" : "", hover, buttons[i] == CLOSE);
+            if (buttons[i] == RESIZE) {
+                // One square for filling the screen, two for going back to a window.
+                if (full) {
+                    g.outline(bx + 5, y + 4, 5, 4, Theme.BUTTON_GLYPH);
+                    g.fill(bx + 3, y + 6, bx + 8, y + 10, hover ? Theme.BUTTON_HOT : Theme.BUTTON);
+                    g.outline(bx + 3, y + 6, 5, 4, Theme.BUTTON_GLYPH);
+                } else {
+                    g.outline(bx + 3, y + 4, 7, 6, Theme.BUTTON_GLYPH);
+                    g.fill(bx + 3, y + 4, bx + 10, y + 6, Theme.BUTTON_GLYPH);
+                }
+                if (hover) g.setTooltipForNextFrame(font, Component.literal(full ? "Make the window smaller, so you can move it" : "Fill the screen"), mouseX, mouseY);
+            } else if (buttons[i] == PIN) {
+                // A pushpin, gold while it holds the window.
+                pinIcon(g, bx + 4, y + 4, pinned ? Theme.GOLD : Theme.BUTTON_GLYPH);
+                if (hover) {
+                    g.setTooltipForNextFrame(font.split(Component.literal(pinned ? "Pinned: this window stays on the screen beside others, and always opens here. "
+                            + "Drag it to pin it somewhere else, or click to let go"
+                            : "Pin the window here, so it stays on the screen while you open others, and always opens in this spot"), 200), mouseX, mouseY);
+                }
+            }
+        }
     }
 
     private static void titleButton(GuiGraphicsExtractor g, Font font, int x, int y, String label, boolean hover, boolean close) {
@@ -252,15 +283,37 @@ public final class ComputerDesktop {
         g.text(font, label, x + 7 - font.width(label) / 2, y + (label.equals("_") ? 0 : 1), glyph, false);
     }
 
-    /** {@link #MINIMIZE}, {@link #CLOSE} or 0 for a window whose frame starts at x, y. */
+    /** {@link #MINIMIZE}, {@link #CLOSE}, {@link #RESIZE}, {@link #PIN} or 0 for a window whose frame starts at x, y. */
     public static int windowButtonAt(int x, int y, int w, double mx, double my) {
         if (my < y + 2 || my >= y + 12) return 0;
-        if (mx >= x + w - 29 && mx < x + w - 16) return MINIMIZE;
-        if (mx >= x + w - 15 && mx < x + w - 2) return CLOSE;
+        int[] buttons = titleButtons();
+        for (int i = 0; i < buttons.length; i++) {
+            int bx = x + w - 15 - i * TITLE_BUTTON_W;
+            if (mx >= bx && mx < bx + 13) return buttons[i];
+        }
         return 0;
     }
 
     // -------------------------------------------------------------------------------------- icons
+
+    /** A pushpin, 5 by 7. */
+    static void pinIcon(GuiGraphicsExtractor g, int x, int y, int color) {
+        g.fill(x + 1, y, x + 4, y + 3, color);
+        g.fill(x, y + 3, x + 5, y + 4, color);
+        g.fill(x + 2, y + 4, x + 3, y + 7, color);
+    }
+
+    /** A power sign, 9 by 9: an open ring with a line in the gap. */
+    private static void powerIcon(GuiGraphicsExtractor g, int x, int y, int color) {
+        g.fill(x + 4, y, x + 5, y + 5, color);
+        g.fill(x + 1, y + 1, x + 3, y + 2, color);
+        g.fill(x + 6, y + 1, x + 8, y + 2, color);
+        g.fill(x, y + 2, x + 1, y + 7, color);
+        g.fill(x + 8, y + 2, x + 9, y + 7, color);
+        g.fill(x + 1, y + 7, x + 2, y + 8, color);
+        g.fill(x + 7, y + 7, x + 8, y + 8, color);
+        g.fill(x + 2, y + 8, x + 7, y + 9, color);
+    }
 
     /** A green gem, five rows tall. */
     static void emerald(GuiGraphicsExtractor g, int x, int y) {

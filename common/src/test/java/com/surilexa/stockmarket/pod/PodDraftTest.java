@@ -71,10 +71,10 @@ class PodDraftTest {
     void openingAPodToChangeItChangesNothing() {
         PodSettings s = new PodSettings("Winter Cup", NOW + 48 * HOUR, NOW + 96 * HOUR, new BigDecimal("1234.50"), TradingRules.Hours.EXTENDED, 150,
                 false, true);
-        PodDraft d = PodDraft.of("7", s);
+        PodDraft d = PodDraft.of("7", s, false);
         assertEquals(s, d.settings());
         assertEquals("1234.5", d.cash);
-        assertEquals("50000", PodDraft.of("7", PodSettings.usual("A", s.startsAt(), s.endsAt())).cash, "no 5E+4");
+        assertEquals("50000", PodDraft.of("7", PodSettings.usual("A", s.startsAt(), s.endsAt()), false).cash, "no 5E+4");
     }
 
     @Test

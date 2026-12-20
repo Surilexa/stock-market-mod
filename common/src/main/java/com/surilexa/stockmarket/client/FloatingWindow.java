@@ -2,13 +2,14 @@ package com.surilexa.stockmarket.client;
 
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.network.chat.Component;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /**
  * A small window drawn on top of a screen: drag it by the title bar, resize it from the bottom-right
- * corner, close it with the X.
+ * corner, close it with the X. Charts and Browse also have a pin that keeps them on the screen.
  */
 public abstract class FloatingWindow {
     static final int TITLE_H = 14;
@@ -21,6 +22,8 @@ public abstract class FloatingWindow {
     protected final int minW;
     protected final int minH;
     protected final boolean resizable;
+    /** A pinned window stays on the screen while the player switches between apps, and opens with the Computer. */
+    boolean pinned;
     private boolean closed;
     private boolean dragging;
     private boolean resizing;
@@ -51,6 +54,11 @@ public abstract class FloatingWindow {
 
     protected void contentScrolled(double amount) {}
 
+    /** True for windows with a pin in the title bar. */
+    protected boolean canPin() {
+        return false;
+    }
+
     public boolean isClosed() {
         return closed;
     }
@@ -76,6 +84,10 @@ public abstract class FloatingWindow {
         return mx >= x + w - TITLE_H && mx < x + w && my >= y && my < y + TITLE_H;
     }
 
+    private boolean overPin(double mx, double my) {
+        return canPin() && mx >= x + w - 2 * TITLE_H && mx < x + w - TITLE_H && my >= y && my < y + TITLE_H;
+    }
+
     private boolean overGrip(double mx, double my) {
         return resizable && mx >= x + w - GRIP && mx < x + w && my >= y + h - GRIP && my < y + h;
     }
@@ -84,30 +96,45 @@ public abstract class FloatingWindow {
         g.fill(x - 1, y - 1, x + w + 1, y + h + 1, Theme.POPUP_BORDER);
         g.fill(x, y, x + w, y + h, Theme.POPUP_BG);
         g.fill(x, y, x + w, y + TITLE_H, Theme.POPUP_TITLE);
-        String t = font.plainSubstrByWidth(title(), w - TITLE_H - 8);
+        String t = font.plainSubstrByWidth(title(), w - (canPin() ? 2 : 1) * TITLE_H - 8);
         g.text(font, t, x + 5, y + 3, Theme.POPUP_TITLE_TEXT, false);
         boolean hoverClose = overClose(mouseX, mouseY);
         if (hoverClose) g.fill(x + w - TITLE_H, y, x + w, y + TITLE_H, Theme.CLOSE_HOT);
         g.text(font, "\u2715", x + w - TITLE_H + (TITLE_H - font.width("\u2715")) / 2, y + 3, hoverClose ? 0xFFFFFFFF : Theme.CLOSE_GLYPH, false);
 
+        if (canPin()) {
+            boolean hoverPin = overPin(mouseX, mouseY);
+            if (hoverPin) {
+                g.fill(x + w - 2 * TITLE_H, y, x + w - TITLE_H, y + TITLE_H, Theme.MENU_HOVER);
+                g.setTooltipForNextFrame(font.split(Component.literal(pinned ? "Pinned: this window stays on the screen, also the next time you open the Computer. "
+                        + "Click to let go" : "Pin this window to the screen, so it stays there while you use other windows"), 200), mouseX, mouseY);
+            }
+            ComputerDesktop.pinIcon(g, x + w - 2 * TITLE_H + 5, y + 3, pinned ? Theme.GOLD : Theme.CLOSE_GLYPH);
+        }
+
         g.enableScissor(x, y + TITLE_H, x + w, y + h);
         drawContent(g, font, x + 6, y + TITLE_H + 4, w - 12, h - TITLE_H - 8, mouseX, mouseY);
         g.disableScissor();
 
-        if (resizable) {
-            int gc = overGrip(mouseX, mouseY) || resizing ? Theme.GRIP_HOT : Theme.GRIP;
-            for (int i = 0; i < 3; i++) {
-                int off = 3 + i * 3;
-                g.fill(x + w - off, y + h - 3, x + w - off + 2, y + h - 1, gc);
-                g.fill(x + w - 3, y + h - off, x + w - 1, y + h - off + 2, gc);
-            }
+        if (resizable) drawGrip(g, x + w, y + h, overGrip(mouseX, mouseY) || resizing);
+    }
+
+    /** The dots in a window's bottom right corner that say it can be resized there. */
+    static void drawGrip(GuiGraphicsExtractor g, int right, int bottom, boolean hot) {
+        int color = hot ? Theme.GRIP_HOT : Theme.GRIP;
+        for (int i = 0; i < 3; i++) {
+            int off = 3 + i * 3;
+            g.fill(right - off, bottom - 3, right - off + 2, bottom - 1, color);
+            g.fill(right - 3, bottom - off, right - 1, bottom - off + 2, color);
         }
     }
 
     boolean mouseClicked(double mx, double my) {
         if (!contains(mx, my)) return false;
         if (overClose(mx, my)) {
-            closed = true;
+            close();
+        } else if (overPin(mx, my)) {
+            pinned = !pinned;
         } else if (overGrip(mx, my)) {
             resizing = true;
             grabX = x + w - mx;
@@ -147,10 +174,28 @@ public abstract class FloatingWindow {
 
     /** The windows open on one screen, last drawn on top. */
     public static final class Stack {
+        private static long clock;
         private final List<FloatingWindow> windows = new ArrayList<>();
+        /** Counts up with every use of any stack, to tell which one was used last. */
+        private long used;
+
+        /** True if a window here was opened or clicked after the last one in {@code other}. */
+        boolean usedAfter(Stack other) {
+            return used > other.used;
+        }
+
+        /** Closes the window on top and returns it, or null when there's none. */
+        FloatingWindow closeTop() {
+            windows.removeIf(FloatingWindow::isClosed);
+            if (windows.isEmpty()) return null;
+            FloatingWindow top = windows.removeLast();
+            top.close();
+            return top;
+        }
 
         public void open(FloatingWindow window) {
             windows.add(window);
+            used = ++clock;
         }
 
         public List<FloatingWindow> all() {
@@ -159,6 +204,7 @@ public abstract class FloatingWindow {
 
         public void bringToFront(FloatingWindow window) {
             if (windows.remove(window)) windows.add(window);
+            used = ++clock;
         }
 
         public boolean isOver(double mx, double my) {
@@ -182,8 +228,10 @@ public abstract class FloatingWindow {
         public boolean mouseClicked(double mx, double my) {
             for (int i = windows.size() - 1; i >= 0; i--) {
                 FloatingWindow wnd = windows.get(i);
+                long before = clock;
                 if (wnd.mouseClicked(mx, my)) {
-                    bringToFront(wnd);
+                    // Unless the click opened another window, which goes over this one.
+                    if (clock == before) bringToFront(wnd);
                     windows.removeIf(FloatingWindow::isClosed);
                     return true;
                 }

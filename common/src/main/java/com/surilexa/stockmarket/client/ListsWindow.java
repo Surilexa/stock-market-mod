@@ -10,7 +10,9 @@ import java.util.List;
 
 /**
  * Picks what the Computer's market list shows: every stock, one sector (Tech, Games, Funds...) or
- * one of the player's saved lists. Click a row to show it; click the X on a saved list to delete it.
+ * one of the player's own filters. Click a row to show it in the Stock Market app, which opens if it
+ * isn't in use. The window then closes, unless it's pinned. Filters are made and changed in the
+ * {@link FiltersWindow}.
  */
 public class ListsWindow extends FloatingWindow {
     private static final int ROW_H = 12;
@@ -23,21 +25,33 @@ public class ListsWindow extends FloatingWindow {
         }
     }
 
-    private final MarketView view;
-    private final Runnable onPick;
+    static final int WIDTH = 236;
+    private static final int MAX_H = 206;
+
+    private final MarketView view = StockScreen.view;
     private final List<Hit> hits = new ArrayList<>();
     private int scroll;
     private int maxScroll;
 
-    /** @param onPick called after a pick changed the view; the window closes itself. */
-    public ListsWindow(MarketView view, Runnable onPick, int x, int y) {
-        super(x, y, 236, 206, 180, 90, true);
-        this.view = view;
-        this.onPick = onPick;
-        // Tall enough for everything, up to a limit; it scrolls past that.
+    ListsWindow(int x, int y) {
+        this(x, y, WIDTH, height());
+    }
+
+    /** With the size it had before. */
+    ListsWindow(int x, int y, int w, int h) {
+        super(x, y, w, h, 180, 90, true);
+    }
+
+    /** Tall enough for everything, up to a limit; it scrolls past that. */
+    private static int height() {
         int lists = SavedLists.all().size();
-        int content = ROW_H + 3 + HEAD_H + (Catalog.sectors().size() + 1) / 2 * ROW_H + 3 + HEAD_H + (lists == 0 ? 30 : lists * ROW_H);
-        this.h = Math.min(206, TITLE_H + 8 + content + 2);
+        int content = ROW_H + 3 + HEAD_H + (Catalog.sectors().size() + 1) / 2 * ROW_H + 3 + HEAD_H + (lists + 1) * ROW_H;
+        return Math.min(MAX_H, TITLE_H + 8 + content + 2);
+    }
+
+    @Override
+    protected boolean canPin() {
+        return true;
     }
 
     @Override
@@ -51,7 +65,7 @@ public class ListsWindow extends FloatingWindow {
         List<Catalog.Sector> sectors = Catalog.sectors();
         List<SavedLists.StockList> lists = SavedLists.all();
         int sectorRows = (sectors.size() + 1) / 2;
-        int listsH = lists.isEmpty() ? 30 : lists.size() * ROW_H;
+        int listsH = (lists.size() + 1) * ROW_H;
         int contentH = ROW_H + 3 + HEAD_H + sectorRows * ROW_H + 3 + HEAD_H + listsH;
         maxScroll = Math.max(0, contentH - ch);
         scroll = Math.max(0, Math.min(scroll, maxScroll));
@@ -86,30 +100,26 @@ public class ListsWindow extends FloatingWindow {
         }
         y += sectorRows * ROW_H + 3;
 
-        // The player's saved lists.
-        g.text(font, "My lists", cx, y + 3, Theme.GOLD, false);
-        g.fill(cx + font.width("My lists") + 4, y + 7, cx + cw, y + 8, Theme.BORDER);
+        // The player's own filters.
+        g.text(font, "My filters", cx, y + 3, Theme.GOLD, false);
+        g.fill(cx + font.width("My filters") + 4, y + 7, cx + cw, y + 8, Theme.BORDER);
         y += HEAD_H;
-        if (lists.isEmpty()) {
-            g.textWithWordWrap(font, Component.literal("Click \u2606 next to a stock's name to add it to \u2605 Favorites."),
-                    cx + 2, y, cw - 4, Theme.DIM, Theme.SHADOW);
-            return;
-        }
         for (SavedLists.StockList l : lists) {
             int ry = y;
-            boolean overDelete = inside && mouseX >= cx + cw - 12 && mouseX < cx + cw && mouseY >= ry && mouseY < ry + ROW_H;
-            row(g, font, cx, ry, cw - 12, cy, ch, mouseX, inside ? mouseY : -1000, view.showing(MarketView.Scope.LIST, l.name()),
+            row(g, font, cx, ry, cw, cy, ch, mouseX, inside ? mouseY : -1000, view.showing(MarketView.Scope.LIST, l.name()),
                     () -> view.showList(l.name()), String.join(", ", l.symbols()));
             g.text(font, font.plainSubstrByWidth("\u2605 " + l.name(), cw / 2), cx + 2, ry + 2, Theme.GOLD, false);
-            g.text(font, font.plainSubstrByWidth(String.join(" ", l.symbols()), cw / 2 - 18), cx + cw / 2 + 4, ry + 2, Theme.LABEL, false);
-            g.text(font, "\u2715", cx + cw - 9, ry + 2, overDelete ? Theme.RED : Theme.DIM, false);
-            if (ry + ROW_H > cy && ry < cy + ch) {
-                hits.add(new Hit(cx + cw - 12, Math.max(ry, cy), cx + cw, Math.min(ry + ROW_H, cy + ch), () -> {
-                    SavedLists.remove(l.name());
-                    view.listRemoved(l.name());
-                }));
-            }
+            g.text(font, font.plainSubstrByWidth(String.join(" ", l.symbols()), cw / 2 - 6), cx + cw / 2 + 4, ry + 2, Theme.LABEL, false);
             y += ROW_H;
+        }
+        boolean hover = inside && mouseX >= cx && mouseX < cx + cw && mouseY >= y && mouseY < y + ROW_H;
+        if (hover) g.fill(cx, y, cx + cw, y + ROW_H, Theme.MENU_HOVER);
+        g.text(font, lists.isEmpty() ? "+ Make a filter..." : "Make or edit filters...", cx + 2, y + 2, Theme.ACCENT, false);
+        if (y + ROW_H > cy && y < cy + ch) {
+            hits.add(new Hit(cx, Math.max(y, cy), cx + cw, Math.min(y + ROW_H, cy + ch), () -> {
+                if (!pinned) close();
+                StockScreen.market().openFilters();
+            }));
         }
     }
 
@@ -123,8 +133,8 @@ public class ListsWindow extends FloatingWindow {
         if (y + ROW_H > cy && y < cy + ch) {
             hits.add(new Hit(x, Math.max(y, cy), x + w, Math.min(y + ROW_H, cy + ch), () -> {
                 pick.run();
-                onPick.run();
-                close();
+                StockScreen.market().scroll = 0;
+                if (!pinned) close();
             }));
         }
     }

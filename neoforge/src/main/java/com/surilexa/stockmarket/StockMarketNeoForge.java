@@ -50,7 +50,7 @@ public class StockMarketNeoForge {
     }
 
     private static void registerPayloads(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar("11");
+        PayloadRegistrar registrar = event.registrar("12");
         registrar.playToClient(Payloads.MarketSnapshot.TYPE, Payloads.MarketSnapshot.CODEC);
         registrar.playToClient(Payloads.Portfolio.TYPE, Payloads.Portfolio.CODEC);
         registrar.playToClient(Payloads.TradeFeedback.TYPE, Payloads.TradeFeedback.CODEC);

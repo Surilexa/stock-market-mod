@@ -86,6 +86,11 @@ public final class WorthChart {
         }
 
         @Override
+        protected boolean canPin() {
+            return true;
+        }
+
+        @Override
         protected String title() {
             return String.format(Locale.US, "Net worth  \u2022  %s", Money.usd(ClientMarketData.netWorth()));
         }

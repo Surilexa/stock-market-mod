@@ -3,7 +3,6 @@ package com.surilexa.stockmarket.client;
 import com.mojang.blaze3d.platform.Window;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Tooltip;
-import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
@@ -22,20 +21,28 @@ public class SettingsScreen extends ComputerScreen {
     private static final int CARD_H = 64;
     private static final int CARD_GAP = 8;
 
-    private final BlockPos computerPos;
-    private DropdownMenu menu;
     private ThemedButton sizeButton;
     private int left;
     private int top;
 
     public SettingsScreen(BlockPos computerPos) {
-        super(Component.translatable("screen.stockmarket.settings"));
-        this.computerPos = computerPos;
+        super(Component.translatable("screen.stockmarket.settings"), computerPos);
+    }
+
+    @Override
+    protected ComputerDesktop.App app() {
+        return ComputerDesktop.App.SETTINGS;
+    }
+
+    @Override
+    protected void windowMoved(int dx, int dy) {
+        left += dx;
+        top += dy;
     }
 
     @Override
     protected void init() {
-        layoutWindow(W, H);
+        layoutWindow(W, H, W, H);
         left = frameX + (frameW - W) / 2;
         top = frameY;
         sizeButton = addRenderableWidget(ThemedButton.create(Component.literal(sizeText() + " \u25BE"), b -> toggleSizeMenu())
@@ -43,14 +50,9 @@ public class SettingsScreen extends ComputerScreen {
                 .bounds(left + 10, top + 132, 112, 14).build());
     }
 
-    @Override
-    public void tick() {
-        if (ComputerDesktop.tooFar(minecraft, computerPos)) onClose();
-    }
-
     private String sizeText() {
         Window window = minecraft.getWindow();
-        return ComputerSettings.sizeLabel(window, ComputerSettings.scale(window));
+        return ComputerSettings.sizeLabel(ComputerSettings.current(window));
     }
 
     private void toggleSizeMenu() {
@@ -59,17 +61,17 @@ public class SettingsScreen extends ComputerScreen {
             return;
         }
         Window window = minecraft.getWindow();
-        List<Integer> scales = ComputerSettings.scales(window);
+        List<ComputerSettings.Size> sizes = ComputerSettings.sizes(window);
         List<DropdownMenu.Option> options = new ArrayList<>();
-        for (int s : scales) {
-            String label = ComputerSettings.sizeLabel(window, s);
-            String tip = s == scales.get(0) ? "Windows fill the screen above the taskbar"
-                    : "The Stock Market window is " + label + " pixels on your screen";
+        for (ComputerSettings.Size s : sizes) {
+            String label = ComputerSettings.sizeLabel(s);
+            String tip = s.full() ? "Windows fill the screen above the taskbar"
+                    : "The Stock Market window is " + label + " pixels on your screen, and windows can be moved and resized";
             options.add(new DropdownMenu.Option(label, "", tip));
         }
-        int current = scales.indexOf(ComputerSettings.scale(window));
+        int current = sizes.indexOf(ComputerSettings.current(window));
         menu = new DropdownMenu(sizeButton, options, current, i -> {
-            ComputerSettings.setWindowSize(i);
+            ComputerSettings.setSize(window, sizes.get(i));
             // Lays this screen out again at the new size (the menu closes as the click ends).
             rescale();
         }, font, width, height);
@@ -95,8 +97,9 @@ public class SettingsScreen extends ComputerScreen {
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor g, int realMouseX, int realMouseY, float partial) {
-        int mouseX = menu != null ? -1000 : realMouseX;
-        int mouseY = menu != null ? -1000 : realMouseY;
+        boolean covered = covered(realMouseX, realMouseY);
+        int mouseX = covered ? -1000 : realMouseX;
+        int mouseY = covered ? -1000 : realMouseY;
         drawWindow(g, mouseX, mouseY);
         int x = left + 10;
         int w = W - 20;
@@ -119,17 +122,15 @@ public class SettingsScreen extends ComputerScreen {
         Window window = minecraft.getWindow();
         String screen = "Game window " + window.getScreenWidth() + " \u00D7 " + window.getScreenHeight();
         g.text(font, font.plainSubstrByWidth(screen, w - 118), x + 118, top + 135, Theme.LABEL, false);
-        g.textWithWordWrap(font, Component.literal("Smaller sizes make the Computer's windows smaller, like a lower screen resolution. "
-                + "Text stays sharp at every size."), x, top + 152, w, Theme.DIM, false);
+        g.textWithWordWrap(font, Component.literal("Drag a window by its title bar, and resize it from its bottom right corner. The pin in its "
+                + "title bar keeps it on the screen beside other windows."), x, top + 152, w, Theme.DIM, false);
 
-        int fy = top + H - 13;
+        int fy = frameY + frameH - 13;
         g.fill(x, fy - 4, x + w, fy - 3, Theme.BORDER);
         g.text(font, font.plainSubstrByWidth("Saved on this computer, for every world and server.", w), x, fy, Theme.DIM, false);
 
         super.extractRenderState(g, mouseX, mouseY, partial);
-        ComputerDesktop.drawTaskbar(g, font, width, height, ComputerDesktop.App.SETTINGS, menu != null && !menu.isFor(sizeButton),
-                mouseX, mouseY);
-        if (menu != null) menu.draw(g, font, realMouseX, realMouseY);
+        drawOnTop(g, realMouseX, realMouseY);
     }
 
     /** One theme to pick: a little desktop in its colors, with its name under it. */
@@ -208,57 +209,12 @@ public class SettingsScreen extends ComputerScreen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        double mx = event.x();
-        double my = event.y();
-        if (menu != null) {
-            if (menu.clicked(mx, my)) menu = null;
-            return true;
-        }
-        if (windowButtonAt(mx, my) != 0) {
-            minecraft.gui.setScreen(new DesktopScreen(computerPos));
-            return true;
-        }
-        int spot = ComputerDesktop.at(width, height, mx, my);
-        if (spot == ComputerDesktop.APPS_BUTTON) {
-            menu = ComputerDesktop.appsMenu(font, width, height, minecraft, computerPos, this);
-            return true;
-        }
-        if (ComputerDesktop.openFromTaskbar(spot, minecraft, computerPos, ComputerDesktop.App.SETTINGS)) return true;
-        int card = cardAt(mx, my);
+        if (frameClicked(event, doubleClick)) return true;
+        int card = cardAt(event.x(), event.y());
         if (card >= 0) {
             ComputerSettings.setTheme(Theme.Style.values()[card]);
             return true;
         }
         return super.mouseClicked(event, doubleClick);
-    }
-
-    @Override
-    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-        if (menu != null && menu.contains(mouseX, mouseY)) {
-            menu.scrolled(scrollY);
-            return true;
-        }
-        return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
-    }
-
-    @Override
-    public boolean keyPressed(KeyEvent event) {
-        if (menu != null) {
-            if (event.isEscape()) {
-                menu = null;
-                return true;
-            }
-            if (event.isUp() || event.isDown()) {
-                menu.move(event.isUp() ? -1 : 1);
-                return true;
-            }
-            if (event.isSelection()) {
-                DropdownMenu picked = menu;
-                menu = null;
-                picked.pickHighlighted();
-                return true;
-            }
-        }
-        return super.keyPressed(event);
     }
 }

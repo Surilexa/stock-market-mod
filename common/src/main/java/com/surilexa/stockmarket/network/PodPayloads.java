@@ -35,6 +35,9 @@ public final class PodPayloads {
         return n;
     }
 
+    /** Longest description in a packet. The server refuses one over {@link PodSettings#MAX_DESCRIPTION} with a message. */
+    private static final int MAX_TEXT = 2 * PodSettings.MAX_DESCRIPTION;
+
     private static void writeSettings(FriendlyByteBuf buf, PodSettings s) {
         buf.writeUtf(s.name(), 64);
         buf.writeLong(s.startsAt());
@@ -45,6 +48,8 @@ public final class PodPayloads {
         buf.writeBoolean(s.borrowFees());
         buf.writeBoolean(s.dayTradeLimit());
         buf.writeVarInt(s.repeat().ordinal());
+        buf.writeBoolean(s.inviteNew());
+        buf.writeUtf(s.description(), MAX_TEXT);
     }
 
     private static PodSettings readSettings(FriendlyByteBuf buf) {
@@ -53,7 +58,7 @@ public final class PodPayloads {
         long end = buf.readLong();
         BigDecimal cash = Money.parse(buf.readUtf(32));
         return new PodSettings(name, start, end, cash == null ? BigDecimal.ZERO : cash, TradingRules.Hours.byId(buf.readVarInt()),
-                buf.readVarInt(), buf.readBoolean(), buf.readBoolean(), Repeat.byId(buf.readVarInt()));
+                buf.readVarInt(), buf.readBoolean(), buf.readBoolean(), Repeat.byId(buf.readVarInt()), buf.readBoolean(), buf.readUtf(MAX_TEXT));
     }
 
     // ------------------------------------------------------------------------- server -> client
@@ -318,7 +323,9 @@ public final class PodPayloads {
         /** Come back as often as the {@link Repeat} with ordinal {@code number}. */
         REPEAT,
         /** Ask for the {@link PodPlayers}. */
-        PLAYERS
+        PLAYERS,
+        /** Invite players who are new on the server to this server-wide season: {@code number} is 1 for yes. */
+        INVITE_NEW
     }
 
     public record PodAction(Action action, String podId, String text, int number) implements CustomPacketPayload {

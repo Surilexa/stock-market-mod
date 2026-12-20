@@ -17,7 +17,8 @@ A Minecraft mod for **Fabric and NeoForge** (Minecraft 26.3) that lets players t
 - A **net worth chart** over a week, a month or since you started, and **key stats** for every stock: market cap, P/E, volume and the 52-week range
 - A **News** tab with the day's top gainers and losers, the latest market headlines, and a search for any stock's headlines
 - A smart search that finds a stock by ticker or company name, even when it's misspelled
-- **★ Favorites**: star a stock to keep it in a list you can show in one click
+- **★ Favorites and your own filters**: star a stock, or make filters like "Chips" and pick the stocks in each, to show just those in one click
+- Computer windows you can **move, resize and pin**, so the market, the leaderboard, your competitions and charts can be on the screen together
 - `/stock` commands for everything the screens can do
 - Accounts and trades are saved per world
 
@@ -122,7 +123,7 @@ Your API keys stay on the server. They are never sent to players.
 
 **Phone**: craft from a glass pane, redstone and three iron ingots. Right-click it, or press **K** with a phone anywhere in your inventory. It has:
 
-- The button at the top shows what you're browsing (**All stocks**, a sector, or a list like **★ Favorites**). Tap it to pick a sector or one of your lists.
+- The button at the top shows what you're browsing (**All stocks**, a sector, or a filter like **★ Favorites**). Tap it to pick a sector or one of your [filters](#favorites-and-filters), which you make on a Computer.
 - A search box (a company name or ticker; close misspellings work too) and filters: **All**, **▲** gaining, **▼** falling and **Mine**, plus **Orders** for your open limit orders and stops (tap ✕ to cancel one). Drag a list up or down to scroll it. A gold shield next to a stock you own means it has a stop-loss.
 - **Mine** shows how many shares you own of each stock, your gain in dollars and percent, today's change for your whole portfolio, and your total gain at the bottom.
 - Click a column header to sort, and click a stock to open its page: what you own, what you paid, what it's worth now, its open orders and stops, and Buy and Sell. Tap ☆ next to its name to add it to ★ Favorites. The **In $ / Shares** button switches between a dollar amount and a number of shares, and the **Market ▾** menu switches between trading now, placing a limit order and setting a **Stop-loss**. The Phone sets plain stops; trailing stops are on the Computer and in commands. For a stock you don't own, the second button is **Short**, and for one you're short the buttons are **Short** and **Cover** (see [Selling short](#selling-short)).
@@ -137,12 +138,18 @@ Your API keys stay on the server. They are never sent to players.
 
 All of the mod's items are in the **Stock Market** creative tab.
 
-**Computer**: place it and right-click it. It opens a desktop with icons for **Stock Market**, **Leaderboard**, **Competitions**, **Rewards**, **News**, **Bank** and **Settings**, and a taskbar along the bottom with an **Apps** menu, a button for each app, a **⚙** gear for Settings, the market status and a clock. Click an icon or a taskbar button to switch apps; **_** or **✕** on a window goes back to the desktop.
+**Computer**: place it and right-click it. It opens a desktop with icons for **Stock Market**, **Leaderboard**, **Browse Stocks**, **Competitions**, **Rewards**, **News**, **Bank** and **Settings**, and a taskbar along the bottom with a **power button** that turns the Computer off, a button for each app, an **Apps** menu, a **⚙** gear for Settings, the market status and a clock. Click an icon or a taskbar button to switch apps; **_** or **✕** on a window goes back to the desktop. The icons stay on the desktop while windows are open, and you can click the ones no window covers.
+
+**Moving windows**: drag a window by its title bar. One that fills the screen gets smaller first; the square next to **✕** switches between the two. A window dropped close to an edge goes all the way there. Drag its bottom right corner, or its right or bottom edge, to **resize** it. Lists and charts use the extra room, and each app keeps its size.
+
+**Pinning windows**: opening an app replaces the one that was open. Click the **pin** in a window's title bar to keep it on the screen instead, beside the other ones. Click any window to use it, and it comes to the front. A pinned window always opens in its spot, and windows that were on the screen when you left the Computer are there again the next time. Drag a pinned window to pin it somewhere else, or click the pin again to let go. **Charts** have a pin too: a pinned stock or net worth chart stays on top of every app until you close it or let go. So does **Browse Stocks**: pinned, it stays open while you go through sectors and filters. Windows need a size smaller than **Full screen** for this, and a smaller **window size** in Settings leaves more room for them.
+
+**Escape** closes what's in front, one at a time: an open menu, then a small window or chart, then a form, then the app's window and any pinned ones. The Computer itself closes when only the desktop is left. Pinned windows you close with Escape are back the next time you open the Computer; to take one away for good, click its **✕**.
 
 The **Stock Market** app has five tabs, with a trade ticket on the right that stays open while you browse:
 
 - **Portfolio**: net worth, cash, today's change and the total gain of your stocks (in dollars and percent), how many of your stocks are protected by a stop-loss, and a table of your holdings. The **Stop** column shows each stock's stop (`10% trail` for a trailing stop, `+` when there's more than one); click it to add or change one in the ticket. Hover a row for your average cost. Click **Net worth** for a chart of it over **1W**, **1M** or **All**; the same chart shows on the right until you pick a stock.
-- **Market**: search by ticker or company name. Typos and full names are fine: `nvidia`, `NVIDIA Corporation` and `bank of amercia` all work. Click **Browse** to show all stocks, one sector (hover a sector to see what's in it) or one of your lists like **★ Favorites**, then filter by All, ▲ gaining, ▼ falling or Mine. Each stock has a small chart, and the ☆ at the end of its row adds it to ★ Favorites (★ in gold means it's already there). A gold shield before a stock means you have a stop on it. Click **Stock**, **Price** or **Today** in the header to sort high to low, again for low to high, and a third time to turn sorting off. Drag the list (or its scrollbar) to scroll, or use the mouse wheel.
+- **Market**: search by ticker or company name. Typos and full names are fine: `nvidia`, `NVIDIA Corporation` and `bank of amercia` all work. Click **Browse** to show all stocks, one sector (hover a sector to see what's in it) or one of your filters like **★ Favorites**, then narrow it down by All, ▲ gaining, ▼ falling or Mine. Each stock has a small chart, and the ☆ at the end of its row adds it to ★ Favorites (★ in gold means it's already there). The **★** button opens [your filters](#favorites-and-filters). A gold shield before a stock means you have a stop on it. Click **Stock**, **Price** or **Today** in the header to sort high to low, again for low to high, and a third time to turn sorting off. Drag the list (or its scrollbar) to scroll, or use the mouse wheel.
 - **Orders**: your open limit orders and stops, with how far the price is from each one (**now** when it's already there) and when it ends. **All**, **Limits** and **Stops** filter the list, and **Alerts** and **Repeat** show your price alerts and recurring buys. Hover one for details, click it to open the stock in the ticket, or click ✕ to cancel it.
 - **News**: the day's top gainers and losers on the left, and headlines on the right. Click a gainer or loser to read its headlines, or right-click it to open it on the Market tab. To read about any other stock, type its name or ticker in the search bar over the headlines: it's the same smart search as the Market tab, so typos and company names work, and when more than one stock matches, pick one from the list (it stays open so you can check a few). **Market news** goes back to headlines about the whole market. Hover a headline for its summary and click it to open the article in your browser (Minecraft asks first).
 - **Bank**: swap emeralds and dollars, see your dividends so far, and see your recent activity (hover a row for all of its details).
@@ -153,11 +160,24 @@ The **Stock Market** app has five tabs, with a trade ticket on the right that st
  I R I     I = iron ingot, R = redstone
 ```
 
-The ticket shows the price, today's open, high, low and previous close, a chart with **1D, 1W, 1M and 1Y** tabs, your position and gain, and Buy, Sell and Sell all buttons (**Buy** and **Short** for a stock you don't own, and **Short**, **Cover** and **Cover all** for one you're short). The **In $ / Shares** button sets what you type: `250` in dollar mode buys $250 worth (a part of a share is fine), and in share mode buys 250 shares. The **Market ▾** menu picks **Market** (trade now), **Limit** (wait for your price), **Stop-loss**, **Trailing stop**, **Price alert** or **Recurring buy** (see [Limit orders](#limit-orders), [Stop-loss orders](#stop-loss-orders) and [Price alerts and recurring buys](#price-alerts-and-recurring-buys)). Click the numbers under the chart to switch between today's prices and **key stats**: market cap, P/E, volume and the 52-week low and high. Hover them for the full list. A dash means the server's data plan doesn't have that number: market cap and P/E come from Finnhub, and today's volume from Alpaca, about 15 minutes behind. Under your position, a shield line shows your stop on that stock with ✕ to cancel it, or **+ Add stop** when it has none. Click ☆ next to the symbol to add the stock to ★ Favorites. Click the chart to open it in a larger window that you can drag, resize and close; hover it to read the price at any point.
+The ticket shows the price, today's open, high, low and previous close, a chart with **1D, 1W, 1M and 1Y** tabs, your position and gain, and Buy, Sell and Sell all buttons (**Buy** and **Short** for a stock you don't own, and **Short**, **Cover** and **Cover all** for one you're short). The **In $ / Shares** button sets what you type: `250` in dollar mode buys $250 worth (a part of a share is fine), and in share mode buys 250 shares. The **Market ▾** menu picks **Market** (trade now), **Limit** (wait for your price), **Stop-loss**, **Trailing stop**, **Price alert** or **Recurring buy**. Hover one to see when it trades, at what price and how long it lasts (see [Limit orders](#limit-orders), [Stop-loss orders](#stop-loss-orders) and [Price alerts and recurring buys](#price-alerts-and-recurring-buys)). Click the numbers under the chart to switch between today's prices and **key stats**: market cap, P/E, volume and the 52-week low and high. Hover them for the full list. A dash means the server's data plan doesn't have that number: market cap and P/E come from Finnhub, and today's volume from Alpaca, about 15 minutes behind. Under your position, a shield line shows your stop on that stock with ✕ to cancel it, or **+ Add stop** when it has none. Click ☆ next to the symbol to add the stock to ★ Favorites. Click the chart to open it in a larger window that you can drag, resize, pin to the screen and close; hover it to read the price at any point.
 
 Charts use Alpaca's free historical data when the server has Alpaca keys (1D uses 1-minute bars). The small charts in the Market list use Alpaca too: the latest session in 5-minute bars, so they match the big 1D chart, and at night and on weekends they keep showing the last session. With only a Finnhub key (Finnhub's free plan has no history), 1D and the small charts come from prices the server samples every minute, and 1W, 1M and 1Y fill in from one price per day recorded by the server. While the market is open, the last point of the 1D chart and of the small charts is the live price.
 
-**★ Favorites**: click ☆ next to a stock's name (on its row in the Market tab, in the ticket, or on the Phone's stock page) to add it, and ★ to take it off. Open **Browse** and pick **★ Favorites** to show only those stocks (up to 50). Lists saved with older versions still show under Browse; click ✕ to delete one. Lists are saved on your own computer in `config/stockmarket-client.json`, so they work on every server.
+### Favorites and filters
+
+Click ☆ next to a stock's name (on its row in the Market tab, in the ticket, or on the Phone's stock page) to add it to **★ Favorites**, and ★ to take it off.
+
+The **★** button on the Market tab opens **My filters**, with all of your filters:
+
+- Click a filter to show just its stocks in the list. The same filters are under **Browse**, and on the Phone.
+- **+ New filter** makes one. Give it a name, then type a ticker or company name and click the stocks to add. It's the same smart search as the Market tab, and Enter adds the best match.
+- **Edit** renames a filter and adds or removes its stocks. **✕** deletes it (click twice).
+- Right-click a ☆ to put that stock in any of your filters, or in a new one.
+
+You can have 20 filters besides ★ Favorites, with up to 50 stocks each. They're saved on your own computer in `config/stockmarket-client.json`, so they work on every server.
+
+### Other apps
 
 **Leaderboard**: three boards on tabs, each showing the top 10 with every player's net worth, profit and return:
 
@@ -171,7 +191,7 @@ On Winners and Losers, the **Dollars / Percent** switch (or a click on the **Pro
 
 **Rewards**: an inventory with the items you won, to take out (see [Rewards](#rewards)).
 
-**Settings** (the ⚙ gear on the taskbar, or the Settings icon): pick the Computer's **theme**, **Windows XP** (blue title bars and a green Apps button over a hillside), **Dark** (a night sky) or **Light**, and its **window size**: **Full screen** fills the screen above the taskbar, and smaller sizes (like `1260 × 756`) work like a lower screen resolution, with text kept sharp. Your own Minecraft GUI scale comes back when you leave the Computer, and the Phone keeps its own look. Settings are saved on your computer in `config/stockmarket-computer.json`, so they apply on every world and server.
+**Settings** (the ⚙ gear on the taskbar, or the Settings icon): pick the Computer's **theme**, **Windows XP** (blue title bars and a green Apps button over a hillside), **Dark** (a night sky) or **Light**, and its **window size**: **Full screen** fills the screen above the taskbar, and smaller sizes (like `1260 × 756`) can be moved, resized and pinned, and work like a lower screen resolution, with text kept sharp. Your own Minecraft GUI scale comes back when you leave the Computer, and the Phone keeps its own look. Settings are saved on your computer in `config/stockmarket-computer.json`, so they apply on every world and server.
 
 **News** needs the server's Finnhub key (or Alpaca keys). Top gainers and losers for the whole US market come from Alpaca; with only a Finnhub key, they're the biggest movers among the stocks the server tracks.
 
@@ -226,6 +246,7 @@ Open **Competitions** on a Computer and click **New pod**. Anyone can make one. 
 | Setting | |
 |---|---|
 | **Name** | Up to 24 characters |
+| **Description** | What the competition is about, in your own words, up to 300 characters. Players read it at the top of the **Rules** tab |
 | **Starts** and **Ends** | An exact date and time, in your own time zone, up to a year ahead and up to a year long. The picker has buttons for the market's open and close and shows the time in New York. |
 | **Lasts, repeats** | The first button sets the end for you: a day, a week, a month and so on. The second one makes the season [come back by itself](#seasons-that-repeat) |
 | **Starting cash** | $100 to $1,000,000 (default $50,000) |
@@ -234,9 +255,10 @@ Open **Competitions** on a Computer and click **New pod**. Anyone can make one. 
 | **Borrow fees** | The nightly fee for shares sold short, on or off |
 | **Day trade rule** | The classic pattern day trader rule, on or off: while an account is under $25,000, it can get into a stock and out of it on the same day only 3 times in 5 business days. A stop or limit order that would break it waits for the next trading day |
 
-- **Invite players** is a button in the form and on the pod's **Players** tab. It opens a list of everyone who has played on the server, with players who are online first. Type to search (part of a name or a typo is fine), and click a name to invite them. A notification tells you it worked. Players you pick before the pod is made are invited as soon as you create it. They can answer in the app or in chat, also if they were offline when you invited them. An invitation lasts 1 day. After that you get a message, and can invite them again. A pod can have up to 50 players.
+- **Invite players** is a button in the form and on the pod's **Players** tab. It opens a list of everyone who has played on the server, with players who are online first. Type to search (part of a name or a typo is fine), and click a name to invite them. A notification tells you it worked. Players you pick before the pod is made are invited as soon as you create it. They can answer in the app or in chat, also if they were offline when you invited them. An invitation lasts 1 day. After that you get a message, and can invite them again. If you take an invitation back, or the player turns it down, you have to wait before you can invite them again: 1 minute the first time, then 10 minutes, then an hour. It starts over after a day. A pod can have up to 50 players. In a pod with more than 10, you see who joined in the app instead of getting a message for each of them.
 - **Rewards** for 1st, 2nd and 3rd place are yours to give: cash from your main account, and up to 5 stacks of items from your inventory for each place. They leave your account and inventory right away and are kept safe for the winners. You can take them back until the season starts, and add more until it ends. A reward for a place nobody took comes back to you.
-- You can change everything until the season starts. Once everyone is in, **Start now** starts it early. Nobody can join after the start.
+- You can change everything until the season starts. Once everyone is in, **Start now** starts it early.
+- **Joining late** is fine: you can keep inviting players from the **Standings** tab until the season ends, and invitations you sent before the start still count. Someone who joins late starts with the same cash as everyone did.
 - **During the season**, press **Use account** to trade with your season account. The Stock Market app and the Phone then show that account, and the button with its name switches back and forth. `/stock` commands use it too. Orders, stops, alerts and recurring buys work the same in both accounts, also while you're not using them. The emerald bank only works with your main account.
 - **Standings** update every few seconds. **Give up** leaves the season for good.
 - **At the end**, the latest prices decide the places, and everyone is told how they did, also players who were offline. Cash rewards go into the winner's main account. Items wait in your [rewards](#rewards). A finished pod stays in the list for 90 days (the last 10, for one that repeats).
@@ -261,7 +283,9 @@ Set **Repeats** when you make a pod, or click it on the **Rules** tab later: bac
 
 Server admins (ops) also see a **Server season** button in Competitions. It makes a season for everyone on the server, with the same settings as a pod. It repeats every month unless you pick something else.
 
-- Only admins see it at first. Add rewards, then press **Invite all** on its **Players** tab. Everyone online gets a message with Accept and Decline, and others are asked when they join the server. Nobody is added by themself. If you forget, it's announced when it starts.
+- Only admins see it at first. Add rewards, then press **Invite all** on its **Players** tab. Everyone online gets one short message with Accept and Decline, and others are asked when they join the server. Nobody is added by themself. If you forget, it's announced when it starts.
+- Nobody is asked over and over: each player gets that message once, and pressing **Invite all** again only reminds players who haven't answered, once a day at most. The invitation stays in Competitions. Admins don't get messages about who was invited or who joined.
+- **Invite new players** is a setting in the form, and on the **Rules** tab also while the season is on. With it on (the default), someone who plays on the server for the first time is invited right away, whether or not the season has started. With it off, they can still join in Competitions.
 - Players can also join while the season is on, with the same starting cash. Someone who gives up can't come back until the next one. Up to 1,000 players can join.
 - The server gives the rewards: cash isn't taken from anyone, and items are copied from your inventory, so you keep yours. They stay for every season until you change them.
 - When a season ends and it repeats, everyone is invited to the next one, and answers again.

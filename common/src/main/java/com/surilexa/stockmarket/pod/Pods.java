@@ -36,6 +36,8 @@ public final class Pods {
     private Map<UUID, List<Parcel>> parcels = new HashMap<>();
     /** The season account each player trades with. Players who aren't here use their main account. */
     private Map<UUID, String> active = new HashMap<>();
+    /** Not saved: it only has to outlast someone who keeps clicking. */
+    private final transient InviteCooldown cooldown = new InviteCooldown();
 
     // ------------------------------------------------------------------------------------ queries
 
@@ -201,7 +203,41 @@ public final class Pods {
         if (refused != null) return refused;
         if (!pod.server) return "Only server seasons can invite everyone";
         if (pod.over(now)) return pod.name() + " is over";
-        pod.announced = true;
+        pod.announce(now);
+        return null;
+    }
+
+    /** Remembers that the player was just asked to join a server-wide season. False if they shouldn't be asked now. */
+    public boolean ask(Pod pod, UUID player, long now) {
+        if (!pod.mayAsk(player, now)) return false;
+        pod.askedAt.put(player, now);
+        return true;
+    }
+
+    /**
+     * A player came online. True if they should be asked now to join this server-wide season: once, and
+     * for someone who is new on the server only when the season invites new players. Without that they can
+     * still join it in the app.
+     *
+     * @param firstPlayed when they first played on this server
+     */
+    public boolean greet(Pod pod, UUID player, long firstPlayed, long now) {
+        if (!pod.isInvited(player, now) || pod.askedAt.containsKey(player)) return false;
+        if (!pod.settings.inviteNew() && firstPlayed > pod.announcedAt) {
+            pod.declined.add(player);
+            return false;
+        }
+        return ask(pod, player, now);
+    }
+
+    /** Changes whether a server-wide season invites new players, also while it's on. */
+    public String inviteNew(Pod pod, UUID by, boolean on, long now) {
+        String refused = ownerOnly(pod, by, "change who's invited");
+        if (refused != null) return refused;
+        if (!pod.server) return "Only server seasons invite new players";
+        if (pod.over(now)) return pod.name() + " is over";
+        pod.settings = pod.settings.invitingNew(on);
+        if (pod.next != null) pod.next = pod.next.invitingNew(on);
         return null;
     }
 
@@ -210,26 +246,31 @@ public final class Pods {
         return pod.server ? "Only server admins can " + what : "Only " + pod.ownerName + ", who made " + pod.name() + ", can " + what;
     }
 
-    /** Invites a player for one day. Once that ran out, they can be invited again. */
+    /** Invites a player for one day, also while the season is on. Once that ran out, they can be invited again. */
     public String invite(Pod pod, UUID by, UUID target, String name, long now) {
         String refused = ownerOnly(pod, by, "invite players");
         if (refused != null) return refused;
         if (pod.server) return "Everyone on the server can join this one";
-        if (pod.state != Pod.State.OPEN) return "The season has started, so nobody can join any more";
+        if (pod.over(now)) return pod.name() + " is over";
         if (pod.members.containsKey(target)) return by.equals(target) ? "You're already in it" : name + " is already in " + pod.name();
         if (now < pod.inviteEnds(target)) return name + " is already invited";
+        long wait = cooldown.left(by, target, now);
+        if (wait > 0) {
+            long minutes = (wait + 59_999) / 60_000;
+            return "You just invited " + name + ". You can invite them again in " + minutes + (minutes == 1 ? " minute" : " minutes");
+        }
         if (pod.members.size() + pod.invited.size() >= Pod.MAX_MEMBERS) return "A pod can have at most " + Pod.MAX_MEMBERS + " players";
         pod.invited.put(target, name);
         pod.invitedAt.put(target, now);
         return null;
     }
 
-    /** Joins the pod. Only a server-wide season can be joined while it's on; the player then starts with the same cash as everyone. */
+    /** Joins the pod. Someone who joins while the season is on starts with the same cash as everyone did. */
     public String accept(Pod pod, UUID player, String name, long now) {
         Pod.Member already = pod.members.get(player);
         if (already != null) return already.left ? "You gave up this season. You can join the next one" : "You're already in " + pod.name();
         if (!pod.canJoin(player, now)) {
-            return !pod.server ? "You aren't invited to " + pod.name() + " any more" : pod.over(now) ? pod.name() + " is over"
+            return pod.over(now) ? pod.name() + " is over" : !pod.server ? "You aren't invited to " + pod.name() + " any more"
                     : pod.announced ? pod.name() + " is full" : pod.name() + " isn't open yet";
         }
         Pod.Member m = pod.join(player, name);
@@ -237,13 +278,15 @@ public final class Pods {
         return null;
     }
 
-    public String decline(Pod pod, UUID player) {
+    public String decline(Pod pod, UUID player, long now) {
         if (pod.server) {
             if (pod.members.containsKey(player)) return "You're already in " + pod.name();
             pod.declined.add(player);
             return null;
         }
-        return pod.uninvite(player) ? null : "You aren't invited to " + pod.name() + " any more";
+        if (!pod.uninvite(player)) return "You aren't invited to " + pod.name() + " any more";
+        cooldown.undone(pod.owner, player, now);
+        return null;
     }
 
     /** An invitation that ran out before the player answered. */
@@ -276,13 +319,17 @@ public final class Pods {
         return null;
     }
 
-    /** The creator takes back an invitation or removes someone before the season starts. */
-    public String remove(Pod pod, UUID by, UUID target) {
+    /** The creator takes back an invitation, or removes someone before the season starts. */
+    public String remove(Pod pod, UUID by, UUID target, long now) {
         String refused = ownerOnly(pod, by, "remove players");
         if (refused != null) return refused;
+        if (pod.uninvite(target)) {
+            cooldown.undone(by, target, now);
+            return null;
+        }
         if (pod.state != Pod.State.OPEN) return "The season has started, so players can't be removed";
         if (pod.isOwner(target)) return "You made this pod, so you're in it";
-        if (pod.uninvite(target) || pod.members.remove(target) != null) return null;
+        if (pod.members.remove(target) != null) return null;
         return "They aren't in " + pod.name();
     }
 
@@ -360,7 +407,7 @@ public final class Pods {
         pod.season = ended.season + 1;
         pod.server = ended.server;
         if (pod.server) {
-            pod.announced = true;
+            pod.announce(now);
             for (int i = 0; i < Pod.PLACES; i++) {
                 pod.prizes.get(i).cash = ended.prizes.get(i).cash;
                 pod.prizes.get(i).items = new ArrayList<>(ended.prizes.get(i).items);
@@ -383,7 +430,8 @@ public final class Pods {
     }
 
     /** Removes the pod and gives every reward back to its creator. */
-    public List<Payout> cancel(Pod pod) {
+    public List<Payout> cancel(Pod pod, long now) {
+        for (UUID target : pod.invited.keySet()) cooldown.undone(pod.owner, target, now);
         pods.remove(pod.id);
         active.values().removeIf(pod.id::equals);
         List<Payout> out = new ArrayList<>();

@@ -5,12 +5,13 @@ import com.surilexa.stockmarket.network.Payloads;
 import com.surilexa.stockmarket.trade.Money;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * The Computer's Leaderboard app. Three boards on tabs: Net worth (everyone, richest first),
@@ -20,6 +21,9 @@ import java.math.BigDecimal;
 public class LeaderboardScreen extends ComputerScreen {
     private static final int W = 340;
     private static final int H = 232;
+    /** The smallest the window gets: the tabs and a few rows, which scroll. */
+    private static final int MIN_W = 310;
+    private static final int MIN_H = 120;
     private static final int ROW_H = 12;
     private static final int TAB_H = 13;
     private static final int[] MEDALS = {0xFFFFCC44, 0xFFD0D8E0, 0xFFE0915A};
@@ -47,24 +51,28 @@ public class LeaderboardScreen extends ComputerScreen {
     private static Tab tab = Tab.NET_WORTH;
     /** Winners and Losers rank by percent return instead of dollars. */
     private static boolean byPercent;
+    /** The first row in view, when the window is too small for all of them. */
+    private int scroll;
 
-    private final BlockPos computerPos;
-    private DropdownMenu menu;
 
     public LeaderboardScreen(BlockPos computerPos) {
-        super(Component.translatable("screen.stockmarket.leaderboard"));
-        this.computerPos = computerPos;
+        super(Component.translatable("screen.stockmarket.leaderboard"), computerPos);
+    }
+
+    @Override
+    protected ComputerDesktop.App app() {
+        return ComputerDesktop.App.LEADERBOARD;
     }
 
     @Override
     protected void init() {
-        layoutWindow(W, H);
-        ClientMarketData.requestLeaderboard();
+        layoutWindow(MIN_W, MIN_H, W, H);
     }
 
     @Override
-    public void tick() {
-        if (ComputerDesktop.tooFar(minecraft, computerPos)) onClose();
+    public void added() {
+        super.added();
+        ClientMarketData.requestLeaderboard();
     }
 
     private Leaderboard.Board board() {
@@ -151,8 +159,9 @@ public class LeaderboardScreen extends ComputerScreen {
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor g, int realMouseX, int realMouseY, float partial) {
-        int mouseX = menu != null ? -1000 : realMouseX;
-        int mouseY = menu != null ? -1000 : realMouseY;
+        boolean covered = covered(realMouseX, realMouseY);
+        int mouseX = covered ? -1000 : realMouseX;
+        int mouseY = covered ? -1000 : realMouseY;
         drawWindow(g, mouseX, mouseY);
 
         int x = contentX();
@@ -193,16 +202,27 @@ public class LeaderboardScreen extends ComputerScreen {
         } else if (board == null || board.entries().isEmpty()) {
             g.textWithWordWrap(font, Component.literal(emptyMessage()), x + 2, ry + 2, w - 4, Theme.DIM, Theme.SHADOW);
         } else {
+            // Null stands for the gap before the player's own row, below the top ten.
+            List<Payloads.LeaderEntry> lines = new ArrayList<>();
             int previousRank = 0;
             for (Payloads.LeaderEntry e : board.entries()) {
-                if (previousRank > 0 && e.rank() > previousRank + 1) {
-                    // The player's own row, below the top ten.
-                    g.text(font, "\u22EE", x + 7, ry + 2, Theme.DIM, false);
-                    ry += ROW_H;
-                }
+                if (previousRank > 0 && e.rank() > previousRank + 1) lines.add(null);
                 previousRank = e.rank();
-                drawRow(g, e, kind, x, ry, w, mouseX, mouseY);
-                ry += ROW_H;
+                lines.add(e);
+            }
+            int rows = Math.max(1, (frameY + frameH - 18 - ry) / ROW_H);
+            scroll = Math.max(0, Math.min(scroll, lines.size() - rows));
+            for (int i = 0; i < rows && i + scroll < lines.size(); i++) {
+                Payloads.LeaderEntry e = lines.get(i + scroll);
+                if (e == null) g.text(font, "\u22EE", x + 7, ry + i * ROW_H + 2, Theme.DIM, false);
+                else drawRow(g, e, kind, x, ry + i * ROW_H, w, mouseX, mouseY);
+            }
+            if (lines.size() > rows) {
+                int track = rows * ROW_H;
+                int thumb = Math.max(8, track * rows / lines.size());
+                int ty = ry + (track - thumb) * scroll / (lines.size() - rows);
+                g.fill(x + w + 2, ry, x + w + 4, ry + track, Theme.TRACK);
+                g.fill(x + w + 2, ty, x + w + 4, ty + thumb, Theme.THUMB);
             }
         }
 
@@ -212,8 +232,7 @@ public class LeaderboardScreen extends ComputerScreen {
         g.text(font, font.plainSubstrByWidth(footer, w), x, fy, Theme.DIM, false);
 
         super.extractRenderState(g, mouseX, mouseY, partial);
-        ComputerDesktop.drawTaskbar(g, font, width, height, ComputerDesktop.App.LEADERBOARD, menu != null, mouseX, mouseY);
-        if (menu != null) menu.draw(g, font, realMouseX, realMouseY);
+        drawOnTop(g, realMouseX, realMouseY);
     }
 
     private void drawTabs(GuiGraphicsExtractor g, int mouseX, int mouseY) {
@@ -318,26 +337,13 @@ public class LeaderboardScreen extends ComputerScreen {
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         double mx = event.x();
         double my = event.y();
-        if (menu != null) {
-            if (menu.clicked(mx, my)) menu = null;
-            return true;
-        }
-        if (windowButtonAt(mx, my) != 0) {
-            minecraft.gui.setScreen(new DesktopScreen(computerPos));
-            return true;
-        }
-        int spot = ComputerDesktop.at(width, height, mx, my);
-        if (spot == ComputerDesktop.APPS_BUTTON) {
-            menu = ComputerDesktop.appsMenu(font, width, height, minecraft, computerPos, this);
-            return true;
-        }
-        if (ComputerDesktop.openFromTaskbar(spot, minecraft, computerPos, ComputerDesktop.App.LEADERBOARD)) return true;
-
+        if (frameClicked(event, doubleClick)) return true;
         int y = tabsY();
         if (my >= y && my < y + TAB_H) {
             for (Tab t : Tab.values()) {
                 if (mx >= tabX(t) && mx < tabX(t) + tabW(t)) {
                     tab = t;
+                    scroll = 0;
                     return true;
                 }
             }
@@ -367,23 +373,9 @@ public class LeaderboardScreen extends ComputerScreen {
     }
 
     @Override
-    public boolean keyPressed(KeyEvent event) {
-        if (menu != null) {
-            if (event.isEscape()) {
-                menu = null;
-                return true;
-            }
-            if (event.isUp() || event.isDown()) {
-                menu.move(event.isUp() ? -1 : 1);
-                return true;
-            }
-            if (event.isSelection()) {
-                DropdownMenu picked = menu;
-                menu = null;
-                picked.pickHighlighted();
-                return true;
-            }
-        }
-        return super.keyPressed(event);
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        if (frameScrolled(mouseX, mouseY, scrollX, scrollY)) return true;
+        scroll -= (int) Math.signum(scrollY);
+        return true;
     }
 }

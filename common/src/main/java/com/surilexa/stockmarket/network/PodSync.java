@@ -178,6 +178,7 @@ public final class PodSync {
             case PRIZE_BACK -> PodService.takeBack(player, pod, request.number());
             case ANNOUNCE -> PodService.announce(player, pod);
             case REPEAT -> PodService.repeat(player, pod, Repeat.byId(request.number()));
+            case INVITE_NEW -> PodService.inviteNew(player, pod, request.number() != 0);
             case CLAIM, OPEN_REWARDS, PLAYERS -> PodService.claim(player);
         });
     }

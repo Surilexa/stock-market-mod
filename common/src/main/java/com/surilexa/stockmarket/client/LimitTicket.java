@@ -539,22 +539,69 @@ public final class LimitTicket {
     /** The order types for the dropdown, matching {@link #kinds}. */
     public static List<DropdownMenu.Option> kindOptions(boolean phone) {
         List<DropdownMenu.Option> out = new ArrayList<>();
-        for (Kind k : kinds(phone)) {
-            out.add(switch (k) {
-                case MARKET -> new DropdownMenu.Option("Market", "trade now", "Buy or sell right away at the current price.");
-                case LIMIT -> new DropdownMenu.Option("Limit", "your price", "Pick the price you want. The order waits until the stock gets there, up to "
-                        + maxHours() + " hours, and fills even while you're offline.");
-                case STOP -> new DropdownMenu.Option("Stop-loss", "if it falls", "Protect shares you own: they sell at the market price if the stock "
-                        + "falls to your stop price. Lasts until you cancel it and works while you're offline.");
-                case TRAILING -> new DropdownMenu.Option("Trailing stop", "follows it up", "A stop that rises with the price: it sells if the stock "
-                        + "falls a set percent from its highest price since you placed it. It never moves down.");
-                case ALERT -> new DropdownMenu.Option("Price alert", "just tells you", "Get a message when the stock reaches a price you pick, "
-                        + "or moves a percent in one day. Nothing is bought or sold.");
-                case REPEAT -> new DropdownMenu.Option("Recurring buy", "on a schedule", "Buy the same dollar amount every week, weekday or month. "
-                        + "Works while you're offline.");
-            });
-        }
+        for (Kind k : kinds(phone)) out.add(new DropdownMenu.Option(kindName(k), kindNote(k), kindTip(k)));
         return out;
+    }
+
+    private static String kindName(Kind k) {
+        return switch (k) {
+            case MARKET -> "Market";
+            case LIMIT -> "Limit";
+            case STOP -> "Stop-loss";
+            case TRAILING -> "Trailing stop";
+            case ALERT -> "Price alert";
+            case REPEAT -> "Recurring buy";
+        };
+    }
+
+    private static String kindNote(Kind k) {
+        return switch (k) {
+            case MARKET -> "trade now";
+            case LIMIT -> "your price";
+            case STOP -> "if it falls";
+            case TRAILING -> "follows it up";
+            case ALERT -> "just tells you";
+            case REPEAT -> "on a schedule";
+        };
+    }
+
+    /** What an order type does in one line. */
+    private static String kindAbout(Kind k) {
+        return switch (k) {
+            case MARKET -> "Buy or sell right now.";
+            case LIMIT -> "Wait for a price you pick.";
+            case STOP -> "Sell if the price falls too far.";
+            case TRAILING -> "A stop-loss that moves up with the price.";
+            case ALERT -> "Get a message. Nothing is traded.";
+            case REPEAT -> "Buy the same amount again and again.";
+        };
+    }
+
+    /** An order type explained: its name, what it does, and then one fact a line. */
+    private static String kindTip(Kind k) {
+        String facts = switch (k) {
+            case MARKET -> fact("Price", "the current one") + fact("When", "right away");
+            case LIMIT -> fact("Buys", "at your price or lower") + fact("Sells", "at your price or higher") + fact("Lasts", "up to " + maxHours() + " hours")
+                    + fact("Offline", "still works");
+            case STOP -> fact("When", "the stock falls to your stop price") + fact("Price", "the market price then") + fact("Lasts", "until you cancel it")
+                    + fact("Offline", "still works");
+            case TRAILING -> fact("When", "the stock falls a set percent from its highest price") + fact("Price", "the market price then")
+                    + fact("Moves", "up with the stock, never down") + fact("Offline", "still works");
+            case ALERT -> fact("When", "the stock reaches your price, or moves a percent in one day");
+            case REPEAT -> fact("Amount", "the same dollars every time") + fact("When", "every weekday, week or month") + fact("Offline", "still works");
+        };
+        return "\u00a76" + kindName(k) + "\u00a7r\n" + kindAbout(k) + "\n" + facts;
+    }
+
+    private static String fact(String label, String text) {
+        return "\n\u00a77" + label + ":\u00a7r " + text;
+    }
+
+    /** The order type button's tooltip: every type with a line about it. */
+    public static String kindsTip(boolean phone) {
+        StringBuilder out = new StringBuilder("Click to pick the order type");
+        for (Kind k : kinds(phone)) out.append("\n\n\u00a76").append(kindName(k)).append("\u00a7r\n").append(kindAbout(k));
+        return out.toString();
     }
 
     /** Where the order type in use is in {@link #kinds}, to mark it in the dropdown. */

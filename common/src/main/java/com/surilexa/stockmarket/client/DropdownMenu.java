@@ -4,6 +4,7 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.network.chat.Component;
+import org.joml.Vector2i;
 
 import java.util.List;
 import java.util.function.IntConsumer;
@@ -131,7 +132,11 @@ public final class DropdownMenu {
         }
         int hover = indexAt(mouseX, mouseY);
         if (hover >= 0 && !options.get(hover).tip().isEmpty()) {
-            g.setTooltipForNextFrame(font.split(Component.literal(options.get(hover).tip()), 200), mouseX, mouseY);
+            // Beside the menu when there's room, so the other choices stay readable.
+            g.setTooltipForNextFrame(font, font.split(Component.literal(options.get(hover).tip()), 200), (screenW, screenH, mx, my, tipW, tipH) -> {
+                int tx = x + w + 5 + tipW <= screenW - 4 ? x + w + 5 : x - 5 - tipW >= 4 ? x - 5 - tipW : Math.max(4, Math.min(mx + 12, screenW - 4 - tipW));
+                return new Vector2i(tx, Math.max(4, Math.min(my - 12, screenH - 4 - tipH)));
+            }, mouseX, mouseY, true);
         }
     }
 

@@ -157,9 +157,8 @@ public final class ClientMarketData {
     public static boolean dollarMode = true;
 
     public static void onSearchResults(Payloads.SearchResults r) {
-        if (Minecraft.getInstance().gui.screen() instanceof SearchResultsListener listener) {
-            listener.onSearchResults(r);
-        }
+        SearchResultsListener listener = ComputerScreen.searchListener();
+        if (listener != null) listener.onSearchResults(r);
     }
 
     /** A screen that shows search results. */
@@ -285,6 +284,7 @@ public final class ClientMarketData {
         knownPlayers = List.of();
         podsRequestedAt = 0;
         CompetitionsScreen.forget();
+        ComputerScreen.forget();
         news.clear();
         newsReceivedAt.clear();
         newsRequestedAt.clear();

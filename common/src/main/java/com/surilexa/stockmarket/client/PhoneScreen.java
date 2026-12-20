@@ -23,7 +23,7 @@ import java.util.Locale;
 
 /**
  * The Phone's simple market: one column, one page at a time. A searchable, filterable list of
- * stocks you can browse by sector or saved list, search results, your open orders and stops, and
+ * stocks you can browse by sector or by your own filters, search results, your open orders and stops, and
  * a page per stock with Buy and Sell (now or at a limit price) or a stop-loss. Charts, news, the
  * bank and trailing stops are on the Computer.
  */
@@ -121,7 +121,7 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
 
         // List page: what to browse, search, quick filters and the orders page.
         scopeButton = addRenderableWidget(Button.builder(Component.literal(""), b -> show(Page.BROWSE))
-                .tooltip(Tooltip.create(Component.literal("Browse by sector (Tech, Games, Funds...) or open a saved list")))
+                .tooltip(Tooltip.create(Component.literal("Browse by sector (Tech, Games, Funds...) or open one of your own filters")))
                 .bounds(x, top + 17, 74, 14).build());
         // A present is drawn on it.
         rewardsButton = addRenderableWidget(Button.builder(Component.literal(""), b -> RewardsScreen.open())
@@ -157,7 +157,7 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
         // and Stop-loss also the price and how long the order lasts (another dropdown).
         kindButton = addRenderableWidget(Button.builder(Component.literal(""), b -> toggleMenu(b, LimitTicket.kindOptions(true),
                         LimitTicket.kindIndex(true), this::setKind))
-                .tooltip(Tooltip.create(Component.translatable("screen.stockmarket.limit.tip"))).bounds(x, top + 136, 50, 16).build());
+                .tooltip(Tooltip.create(Component.literal(LimitTicket.kindsTip(true)))).bounds(x, top + 136, 50, 16).build());
         modeButton = addRenderableWidget(Button.builder(Component.literal(""), b -> ClientMarketData.dollarMode = !ClientMarketData.dollarMode)
                 .bounds(x + 52, top + 136, 40, 16).build());
         amountBox = addRenderableWidget(new EditBox(font, x + 94, top + 136, inner - 94, 16, Component.translatable("screen.stockmarket.amount")));
@@ -586,7 +586,7 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
         g.text(font, favorite ? "\u2605" : "\u2606", sx, top + 38, favorite || overStar ? GOLD : DIM, false);
         String symbol = selected;
         hits.add(new Hit(sx - 2, top + 35, sx + 11, top + 48,
-                () -> ClientMarketData.onFeedback(new Payloads.TradeFeedback(true, SavedLists.toggleFavorite(symbol)))));
+                () -> ClientMarketData.onFeedback(SavedLists.toggle(SavedLists.FAVORITES, symbol))));
         if (overStar) {
             g.setTooltipForNextFrame(font, Component.literal(favorite ? "Remove from \u2605 Favorites" : "Add to \u2605 Favorites"), mouseX, mouseY);
         }
@@ -715,7 +715,7 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
         }
     }
 
-    /** All stocks, the sectors in two columns, then the player's saved lists. Scrolls by pixels. */
+    /** All stocks, the sectors in two columns, then the player's own filters. Scrolls by pixels. */
     private void drawBrowse(GuiGraphicsExtractor g, int mouseX, int mouseY) {
         drawTitle(g, "Browse");
         int x = left + 12;
@@ -752,25 +752,18 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
         }
         y += sectorRows * ROW_H + 3;
 
-        g.text(font, "My lists", x, y + 3, GOLD);
+        g.text(font, "My filters", x, y + 3, GOLD);
         y += ROW_H;
         if (lists.isEmpty()) {
-            g.textWithWordWrap(font, Component.literal("Tap \u2606 next to a stock's name to add it to \u2605 Favorites."),
+            g.textWithWordWrap(font, Component.literal("Tap \u2606 next to a stock's name to add it to \u2605 Favorites. Make more filters on a Computer."),
                     x, y + 2, w, DIM);
         }
         for (SavedLists.StockList l : lists) {
             int ry = y;
-            boolean overX = mouseX >= x + w - 10 && mouseX < x + w + 2 && my >= ry && my < ry + ROW_H;
-            browseRow(g, x, ry, w - 12, cy, ch, mouseX, my, view.showing(MarketView.Scope.LIST, l.name()), () -> view.showList(l.name()),
+            browseRow(g, x, ry, w, cy, ch, mouseX, my, view.showing(MarketView.Scope.LIST, l.name()), () -> view.showList(l.name()),
                     String.join(", ", l.symbols()));
-            g.text(font, font.plainSubstrByWidth("\u2605 " + l.name(), w - 16), x + 2, ry + 3, GOLD);
-            g.text(font, "\u2715", x + w - 7, ry + 3, overX ? RED : DIM);
-            if (ry + ROW_H > cy && ry < cy + ch) {
-                hits.add(new Hit(x + w - 10, Math.max(ry, cy), x + w + 2, Math.min(ry + ROW_H, cy + ch), () -> {
-                    SavedLists.remove(l.name());
-                    view.listRemoved(l.name());
-                }));
-            }
+            g.text(font, font.plainSubstrByWidth("\u2605 " + l.name(), w - 20), x + 2, ry + 3, GOLD);
+            right(g, String.valueOf(l.symbols().size()), x + w - 2, ry + 3, DIM);
             y += ROW_H;
         }
         g.disableScissor();

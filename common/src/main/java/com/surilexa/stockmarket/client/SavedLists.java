@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonParseException;
 import com.surilexa.stockmarket.StockMarket;
+import com.surilexa.stockmarket.network.Payloads;
 import com.surilexa.stockmarket.platform.Services;
 
 import java.io.IOException;
@@ -16,13 +17,14 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * The player's saved stock lists ("Tech": AAPL, NVDA, GOOGL), used as filters on the Phone and the
- * Computer. Kept on the player's own computer in {@code config/stockmarket-client.json}, so they
+ * The player's own filters: named lists of stocks ("Chips": NVDA, AMD, INTC) for the Phone and the
+ * Computer, made in the {@link FiltersWindow}. Kept on the player's own computer in {@code config/stockmarket-client.json}, so they
  * work on every server.
  */
 public final class SavedLists {
     public static final int MAX_LISTS = 20;
     public static final int MAX_SYMBOLS = 50;
+    public static final int MAX_NAME = 24;
     /** The list the star buttons add to. */
     public static final String FAVORITES = "Favorites";
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
@@ -48,62 +50,72 @@ public final class SavedLists {
         return null;
     }
 
-    /** Saves a list, replacing one with the same name. Returns the saved list. */
-    public static StockList put(String name, List<String> symbols) {
-        String clean = name.trim();
-        if (clean.length() > 40) clean = clean.substring(0, 40);
-        List<String> unique = new ArrayList<>();
-        for (String s : symbols) {
-            String up = s.toUpperCase(Locale.ROOT);
-            if (!unique.contains(up) && unique.size() < MAX_SYMBOLS) unique.add(up);
-        }
-        StockList list = new StockList(clean, List.copyOf(unique));
+    /** True when no more filters can be made. Favorites doesn't count, since the star makes that one. */
+    public static boolean full() {
+        return all().stream().filter(l -> !l.name().equals(FAVORITES)).count() >= MAX_LISTS;
+    }
+
+    /** Makes an empty filter called "New filter" (or "New filter 2", and so on). Returns its name, or null when there are too many. */
+    public static String create() {
+        if (full()) return null;
+        String name = "New filter";
+        for (int i = 2; taken(name, null); i++) name = "New filter " + i;
         List<StockList> next = new ArrayList<>(all());
-        String finalName = clean;
-        next.removeIf(l -> l.name().equals(finalName));
-        next.add(0, list);
-        while (next.size() > MAX_LISTS) next.remove(next.size() - 1);
+        next.add(new StockList(name, List.of()));
         lists = next;
         save();
-        return list;
+        return name;
+    }
+
+    /** True if a filter other than {@code except} has this name, in capitals or not. */
+    private static boolean taken(String name, String except) {
+        return FAVORITES.equalsIgnoreCase(name) || all().stream().anyMatch(l -> !l.name().equals(except) && l.name().equalsIgnoreCase(name));
+    }
+
+    /** Renames a filter. Returns why it can't have that name, or null when it worked. */
+    public static String rename(String name, String to) {
+        String clean = to.trim();
+        if (name.equals(FAVORITES)) return "\u2605 Favorites keeps its name";
+        if (clean.isEmpty()) return "Give it a name";
+        if (clean.length() > MAX_NAME) return "That name is too long";
+        if (taken(clean, name)) return "You already have a filter called that";
+        List<StockList> next = new ArrayList<>(all());
+        next.replaceAll(l -> l.name().equals(name) ? new StockList(clean, l.symbols()) : l);
+        lists = next;
+        save();
+        return null;
+    }
+
+    public static boolean has(String name, String symbol) {
+        StockList list = get(name);
+        return list != null && list.symbols().contains(symbol.toUpperCase(Locale.ROOT));
     }
 
     public static boolean isFavorite(String symbol) {
-        StockList favorites = get(FAVORITES);
-        return favorites != null && favorites.symbols().contains(symbol.toUpperCase(Locale.ROOT));
+        return has(FAVORITES, symbol);
     }
 
-    /**
-     * Adds a stock to Favorites (making the list the first time), or takes it off if it's there.
-     * Returns a short message for the player.
-     */
-    public static String toggleFavorite(String symbol) {
+    /** Adds a stock to a filter, or takes it out if it's there. Favorites is made the first time. Returns a short message for the player. */
+    public static Payloads.TradeFeedback toggle(String name, String symbol) {
         String up = symbol.toUpperCase(Locale.ROOT);
-        StockList favorites = get(FAVORITES);
-        List<String> symbols = favorites == null ? new ArrayList<>() : new ArrayList<>(favorites.symbols());
-        if (symbols.remove(up)) {
-            replace(FAVORITES, symbols);
-            return up + " removed from \u2605 Favorites";
-        }
-        if (symbols.size() >= MAX_SYMBOLS) return "\u2605 Favorites is full (" + MAX_SYMBOLS + " stocks). Remove one first.";
-        symbols.add(up);
-        if (favorites == null) put(FAVORITES, symbols);
-        else replace(FAVORITES, symbols);
-        return up + " added to \u2605 Favorites. Find them under Browse.";
-    }
-
-    /** Changes a list's stocks without moving it in the order. */
-    private static void replace(String name, List<String> symbols) {
-        List<StockList> next = new ArrayList<>(all());
-        for (int i = 0; i < next.size(); i++) {
-            if (next.get(i).name().equals(name)) {
-                next.set(i, new StockList(name, List.copyOf(symbols)));
-                lists = next;
-                save();
-                return;
+        boolean favorites = name.equals(FAVORITES);
+        StockList list = get(name);
+        if (list == null && !favorites) return new Payloads.TradeFeedback(false, "That filter is gone");
+        List<String> symbols = list == null ? new ArrayList<>() : new ArrayList<>(list.symbols());
+        boolean removed = symbols.remove(up);
+        if (!removed) {
+            if (symbols.size() >= MAX_SYMBOLS) {
+                return new Payloads.TradeFeedback(false, "\u2605 " + name + " is full (" + MAX_SYMBOLS + " stocks). Remove one first.");
             }
+            symbols.add(up);
         }
-        put(name, symbols);
+        StockList changed = new StockList(name, List.copyOf(symbols));
+        List<StockList> next = new ArrayList<>(all());
+        if (list == null) next.add(0, changed);
+        else next.set(next.indexOf(list), changed);
+        lists = next;
+        save();
+        return new Payloads.TradeFeedback(true, up + (removed ? " removed from" : " added to") + " \u2605 " + name);
     }
 
     public static void remove(String name) {

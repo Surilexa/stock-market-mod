@@ -79,7 +79,7 @@ final class PodCommands {
                 .then(Commands.literal("invite")
                         .then(Commands.argument("player", StringArgumentType.word()).suggests(PLAYERS)
                                 .executes(ctx -> withPod(ctx, "", invite(ctx)))
-                                .then(Commands.argument("pod", StringArgumentType.greedyString()).suggests(pods(Pod.State.OPEN))
+                                .then(Commands.argument("pod", StringArgumentType.greedyString()).suggests(pods(null))
                                         .executes(ctx -> withPod(ctx, pod(ctx), invite(ctx))))))
                 .then(Commands.literal("accept").then(podArgument(JOINABLE, PodService::accept)))
                 .then(Commands.literal("decline").then(podArgument(JOINABLE, PodService::decline)))

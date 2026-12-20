@@ -60,6 +60,11 @@ public final class MarketView {
         if (showing(Scope.LIST, name)) showAll();
     }
 
+    /** Call after a saved list got another name. */
+    public void listRenamed(String from, String to) {
+        if (showing(Scope.LIST, from)) scopeName = to;
+    }
+
     /** "All stocks", "Tech", or "\u2605 My list". */
     public String scopeLabel() {
         return switch (scope) {
@@ -117,6 +122,8 @@ public final class MarketView {
     }
 
     public List<Payloads.QuoteEntry> rows() {
+        // A filter that was deleted or renamed on the other screen (Phone or Computer).
+        if (scope == Scope.LIST && SavedLists.get(scopeName) == null && !SavedLists.FAVORITES.equals(scopeName)) showAll();
         List<Payloads.QuoteEntry> base = new ArrayList<>();
         List<String> symbols = scopeSymbols();
         if (symbols == null) {
@@ -165,10 +172,10 @@ public final class MarketView {
         }
         if (scope == Scope.LIST && scopeSymbols().isEmpty()) {
             return SavedLists.FAVORITES.equals(scopeName) ? "No favorites yet. Click \u2606 next to a stock's name to add it here."
-                    : "This list is empty.";
+                    : "This filter has no stocks yet. Edit it with the \u2605 button on the Computer to add some.";
         }
         if (scope != Scope.ALL && !missing().isEmpty() && rowsIgnoringFilter() == 0) {
-            return scope == Scope.LIST ? "Loading the stocks in this list..."
+            return scope == Scope.LIST ? "Loading the stocks in this filter..."
                     : "Loading prices for " + scopeName + ". A server fetches a few hundred stocks over its first few minutes.";
         }
         return switch (filter) {

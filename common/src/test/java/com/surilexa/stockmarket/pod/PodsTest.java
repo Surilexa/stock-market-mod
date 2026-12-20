@@ -126,10 +126,10 @@ class PodsTest {
         assertNull(pods.accept(pod, BEN, "Ben", NOW));
         assertTrue(pod.has(BEN) && pod.invited.isEmpty());
         assertNull(pods.invite(pod, ANA, CAM, "Cam", NOW));
-        assertNull(pods.decline(pod, CAM));
+        assertNull(pods.decline(pod, CAM, NOW));
         assertNotNull(pods.accept(pod, CAM, "Cam", NOW));
-        assertNotNull(pods.remove(pod, BEN, ANA));
-        assertNull(pods.remove(pod, ANA, BEN));
+        assertNotNull(pods.remove(pod, BEN, ANA, NOW));
+        assertNull(pods.remove(pod, ANA, BEN, NOW));
         assertFalse(pod.has(BEN));
     }
 
@@ -140,7 +140,7 @@ class PodsTest {
         assertNotNull(pods.cancelProblem(pod, BEN, false));
         assertNull(pods.cancelProblem(pod, BEN, true));
         assertNull(pods.cancelProblem(pod, ANA, false));
-        pods.cancel(pod);
+        pods.cancel(pod, NOW);
         assertTrue(pods.all().isEmpty());
     }
 
@@ -155,10 +155,8 @@ class PodsTest {
         assertNotNull(pods.startNow(pod, BEN, NOW));
         assertNull(pods.startNow(pod, ANA, NOW + HOUR));
         assertEquals(NOW + HOUR, pod.settings.startsAt());
-        assertTrue(pod.invited.isEmpty(), "late answers don't count");
         assertNotNull(pods.edit(pod, ANA, settings("Other"), NOW));
-        assertNotNull(pods.invite(pod, ANA, DEE, "Dee", NOW));
-        assertNotNull(pods.remove(pod, ANA, ANA));
+        assertNotNull(pods.remove(pod, ANA, ANA, NOW));
         assertNotNull(pods.cancelProblem(pod, ANA, false));
         assertNull(pods.cancelProblem(pod, ANA, true));
     }
@@ -246,7 +244,7 @@ class PodsTest {
         pod.prizes.get(1).items.add(item("minecraft:diamond"));
         pod.prizes.get(2).cash = d("5");
         assertNull(pods.use(BEN, pod));
-        List<Pods.Payout> back = pods.cancel(pod);
+        List<Pods.Payout> back = pods.cancel(pod, NOW);
         assertTrue(back.stream().allMatch(p -> p.returned() && p.player().equals(ANA)));
         assertEquals(2, back.size());
         assertEquals(1, pods.parcels(ANA).size());
@@ -456,7 +454,7 @@ class PodsTest {
         assertEquals(List.of(pod), pods.of(BEN));
         assertTrue(pod.isInvited(BEN, before) && pod.members.isEmpty());
         assertNull(pods.accept(pod, BEN, "Ben", before));
-        assertNull(pods.decline(pod, CAM));
+        assertNull(pods.decline(pod, CAM, NOW));
         assertFalse(pod.isInvited(CAM, before));
         assertTrue(pod.canJoin(CAM, before), "they can change their mind");
         pod.prizes.get(0).cash = d("500");
@@ -478,7 +476,7 @@ class PodsTest {
         same("500", two.prizes.get(0).cash);
         assertEquals(1, two.prizes.get(0).items.size());
         assertNull(pods.prizeProblem(two, Pod.SERVER, 0, true));
-        assertTrue(pods.cancel(two).isEmpty());
+        assertTrue(pods.cancel(two, NOW).isEmpty());
     }
 
     @Test
@@ -511,7 +509,77 @@ class PodsTest {
                 + "\"startsAt\":1,\"endsAt\":2,\"cash\":100,\"hours\":\"REGULAR\",\"shortPercent\":0}}}}", Pods.class);
         old.sanitize();
         assertEquals(Repeat.OFF, old.get("7").settings.repeat());
+        assertTrue(old.get("7").settings.inviteNew());
         assertEquals("A", old.get("7").title());
+    }
+
+    @Test
+    void invitedPlayersCanJoinWhileTheSeasonIsOn() {
+        Pod pod = make("Winter Cup");
+        assertNull(pods.invite(pod, ANA, BEN, "Ben", NOW));
+        assertNull(pods.startNow(pod, ANA, NOW + HOUR));
+        long now = NOW + 2 * HOUR;
+        assertTrue(pod.isInvited(BEN, now), "an invitation from before the start still counts");
+        assertNull(pods.accept(pod, BEN, "Ben", now));
+        same("50000", pod.account(BEN).cash);
+        assertNotNull(pods.remove(pod, ANA, BEN, NOW), "nobody can be thrown out of a season that's on");
+        assertNotNull(pods.accept(pod, CAM, "Cam", now), "not invited");
+        assertNull(pods.invite(pod, ANA, CAM, "Cam", now));
+        assertNull(pods.remove(pod, ANA, CAM, NOW), "but an invitation can be taken back");
+        assertFalse(pod.canJoin(CAM, now));
+        assertNull(pods.leave(pod, BEN));
+        assertNotNull(pods.accept(pod, BEN, "Ben", now), "giving up is for good");
+
+        long end = pod.settings.endsAt();
+        assertNull(pods.invite(pod, ANA, DEE, "Dee", end - HOUR));
+        assertNotNull(pods.accept(pod, DEE, "Dee", end), "over");
+        assertNotNull(pods.invite(pod, ANA, CAM, "Cam", end));
+        pods.finish(pod, Map.of(), end);
+        assertTrue(pod.invited.isEmpty() && pod.invitedAt.isEmpty());
+        assertTrue(pods.of(DEE).isEmpty());
+    }
+
+    private Pod serverSeason(boolean inviteNew) {
+        Pod pod = pods.createForServer(settings("Big One").repeating(Repeat.WHEN_OVER).invitingNew(inviteNew), NOW).pod();
+        assertNull(pods.announce(pod, Pod.SERVER, NOW + HOUR));
+        return pod;
+    }
+
+    @Test
+    void nobodyIsAskedTwiceInOneDay() {
+        Pod pod = serverSeason(true);
+        long now = NOW + HOUR;
+        assertTrue(pods.ask(pod, BEN, now));
+        assertFalse(pods.ask(pod, BEN, now + HOUR), "the admin pressed Invite all again");
+        assertFalse(pods.greet(pod, BEN, NOW - DAY, now + 2 * DAY), "joining the server again doesn't ask again");
+        assertTrue(pods.ask(pod, BEN, now + DAY), "a reminder the next day is fine");
+        assertTrue(pod.isInvited(BEN, now), "it still shows in the app");
+        assertNull(pods.accept(pod, BEN, "Ben", now));
+        assertFalse(pods.ask(pod, BEN, now + 3 * DAY));
+        assertNull(pods.decline(pod, CAM, NOW));
+        assertFalse(pods.ask(pod, CAM, now));
+    }
+
+    @Test
+    void newPlayersAreInvitedWhenTheSeasonWantsThat() {
+        Pod on = serverSeason(true);
+        long later = NOW + 5 * DAY;
+        assertNull(pods.startNow(on, Pod.SERVER, NOW + 2 * DAY));
+        assertTrue(pods.greet(on, BEN, later, later), "also while it's on");
+        assertNull(pods.accept(on, BEN, "Ben", later));
+        pods.cancel(on, NOW);
+
+        Pod off = serverSeason(false);
+        assertTrue(pods.greet(off, CAM, NOW - DAY, later), "they played here before, so Invite all was for them too");
+        assertFalse(pods.greet(off, DEE, later, later));
+        assertFalse(off.isInvited(DEE, later));
+        assertTrue(off.canJoin(DEE, later), "they can still join by themself");
+        assertNotNull(pods.inviteNew(off, BEN, true, later));
+        assertNull(pods.startNow(off, Pod.SERVER, later));
+        assertNull(pods.inviteNew(off, Pod.SERVER, true, later), "it can change while the season is on");
+        assertTrue(off.settings.inviteNew() && off.next.inviteNew());
+        assertTrue(pods.greet(off, BEN, later + HOUR, later + HOUR));
+        assertNotNull(pods.inviteNew(make("Ours"), ANA, true, NOW));
     }
 
     @Test
@@ -529,5 +597,47 @@ class PodsTest {
         assertNull(pods.accept(pod, BEN, "Ben", NOW + DAY + HOUR));
         assertNull(pods.accept(pod, CAM, "Cam", NOW + DAY));
         assertTrue(pod.invited.isEmpty() && pod.invitedAt.isEmpty());
+    }
+
+    @Test
+    void invitingTheSamePlayerAgainAndAgainHasToWait() {
+        long minute = 60_000;
+        Pod pod = make("Cup");
+        assertNull(pods.invite(pod, ANA, BEN, "Ben", NOW));
+        assertNull(pods.remove(pod, ANA, BEN, NOW));
+        assertTrue(pods.invite(pod, ANA, BEN, "Ben", NOW + 1).contains("again in 1 minute"));
+        assertNull(pods.invite(pod, ANA, CAM, "Cam", NOW + 1), "other players can be invited");
+        assertNull(pods.invite(pod, ANA, BEN, "Ben", NOW + minute));
+
+        assertNull(pods.remove(pod, ANA, BEN, NOW + minute));
+        assertTrue(pods.invite(pod, ANA, BEN, "Ben", NOW + 2 * minute).contains("again in 9 minutes"));
+        Pod other = make("Other Cup");
+        assertNotNull(pods.invite(other, ANA, BEN, "Ben", NOW + 2 * minute), "another pod doesn't get around it");
+        assertNull(pods.invite(other, ANA, BEN, "Ben", NOW + 11 * minute));
+
+        pods.cancel(other, NOW + 11 * minute);
+        assertTrue(pods.invite(pod, ANA, BEN, "Ben", NOW + 12 * minute).contains("again in 59 minutes"), "cancelling the pod counts too");
+        assertNull(pods.invite(pod, ANA, BEN, "Ben", NOW + 71 * minute));
+        assertNull(pods.decline(pod, BEN, NOW + 71 * minute));
+        assertNotNull(pods.invite(pod, ANA, BEN, "Ben", NOW + 72 * minute), "so does turning it down");
+
+        long later = NOW + 71 * minute + DAY;
+        assertNull(pods.invite(pod, ANA, BEN, "Ben", later));
+        assertNull(pods.remove(pod, ANA, BEN, later));
+        assertNull(pods.invite(pod, ANA, BEN, "Ben", later + minute), "a day later it starts over");
+    }
+
+    @Test
+    void theDescriptionIsTidyAndOldPodsHaveNone() {
+        PodSettings s = settings("Cup").describedAs("  Winner  picks\tthe next\r\n\n\n\nbase!\u00a7c  ").tidy();
+        assertEquals("Winner picks the next\n\nbase!c", s.description());
+        assertNull(s.problem(NOW));
+        assertNotNull(settings("Cup").describedAs("a".repeat(PodSettings.MAX_DESCRIPTION + 1)).problem(NOW));
+        assertEquals("", new com.google.gson.Gson().fromJson("{\"name\":\"Old\"}", PodSettings.class).description());
+        assertEquals(s.description(), s.during(NOW + DAY, NOW + 9 * DAY).repeating(Repeat.WEEK).invitingNew(false).description(), "the next season keeps it");
+        PodDraft d = PodDraft.of("7", s, false);
+        assertEquals(s, d.settings());
+        d.description = "New";
+        assertEquals("New", d.settings().description());
     }
 }

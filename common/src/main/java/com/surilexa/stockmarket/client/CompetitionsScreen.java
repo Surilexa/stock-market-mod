@@ -59,7 +59,7 @@ public class CompetitionsScreen extends ComputerScreen {
     private static final int TAB_H = 13;
     private static final int BUTTON_H = 16;
     /** A line of the form. */
-    private static final int FORM_H = 18;
+    private static final int FORM_H = 17;
     private static final int FORM_LABEL_W = 82;
     private static final int PRIZE_H = 28;
     private static final int PARCELS_H = 34;
@@ -71,7 +71,8 @@ public class CompetitionsScreen extends ComputerScreen {
     private static final DateTimeFormatter LONG_DATE = DateTimeFormatter.ofPattern("EEE, MMM d, yyyy 'at' h:mm a", Locale.US);
     private static final DateTimeFormatter SHORT_DATE = DateTimeFormatter.ofPattern("MMM d", Locale.US);
 
-    private static final String START_TIP = "When trading starts. Nobody can join after that. Once everyone is in, you can also start it earlier.";
+    private static final String DESCRIPTION_TIP = "What the competition is about. Players read it at the top of the Rules tab.";
+    private static final String START_TIP = "When trading starts. You can also start it earlier. Players you invite can still join after that, with the same cash as everyone.";
     private static final String SERVER_START_TIP = "When trading starts. Players can still join after that, until the season ends.";
     private static final String END_TIP = "When trading stops and the winners are decided, at the latest prices.";
     private static final String INVITE_TIP = "Search for a player and click their name to invite them. Anyone who has played on this server can be invited, even "
@@ -86,6 +87,9 @@ public class CompetitionsScreen extends ComputerScreen {
             + "usually small companies, can cost a lot. The rates are simulated.";
     private static final String DAY_TRADES_TIP = "The classic pattern day trader rule: while an account is under " + Money.usd(DayTrades.MIN_WORTH)
             + ", it can get into a stock and out of it on the same day only " + DayTrades.MAX + " times in " + DayTrades.BUSINESS_DAYS + " business days.";
+
+    private static final String INVITE_NEW_TIP = "Whether someone who plays on this server for the first time gets an invitation right away, before the season "
+            + "starts or while it's on. Without it they can still join here.";
 
     private static final SystemToast.SystemToastId INVITE_TOAST = new SystemToast.SystemToastId();
 
@@ -105,11 +109,7 @@ public class CompetitionsScreen extends ComputerScreen {
     private static PodDraft draft;
     private static boolean editing;
 
-    private final BlockPos computerPos;
-    private final FloatingWindow.Stack windows = new FloatingWindow.Stack();
     private final List<Hit> hits = new ArrayList<>();
-    private DropdownMenu menu;
-    private DropdownMenu appsMenu;
     private int listScroll;
     private int scroll;
     private int maxScroll;
@@ -131,6 +131,7 @@ public class CompetitionsScreen extends ComputerScreen {
     private EditBox nameBox;
     private EditBox cashBox;
     private EditBox shortBox;
+    private Button descriptionButton;
     private Button startsButton;
     private Button endsButton;
     private Button lengthButton;
@@ -138,6 +139,7 @@ public class CompetitionsScreen extends ComputerScreen {
     private Button hoursButton;
     private Button feesButton;
     private Button dayTradesButton;
+    private Button inviteNewButton;
 
     /** The button that was clicked once and needs a second click, and until when. */
     private String confirming = "";
@@ -149,8 +151,7 @@ public class CompetitionsScreen extends ComputerScreen {
     private Set<String> before = Set.of();
 
     public CompetitionsScreen(BlockPos computerPos) {
-        super(Component.translatable("screen.stockmarket.competitions"));
-        this.computerPos = computerPos;
+        super(Component.translatable("screen.stockmarket.competitions"), computerPos);
     }
 
     /** Forgets the form and the picked pod, for when the player leaves the server. */
@@ -196,8 +197,14 @@ public class CompetitionsScreen extends ComputerScreen {
     }
 
     @Override
+    protected ComputerDesktop.App app() {
+        return ComputerDesktop.App.COMPETITIONS;
+    }
+
+    @Override
     protected void init() {
-        layoutWindow(W, H);
+        layoutWindow(W, H, W, H);
+        tips.clear();
         int by = buttonsY();
         newButton = button("New pod", LIST_W, b -> newPod());
         newButton.setPosition(listX(), by);
@@ -241,35 +248,42 @@ public class CompetitionsScreen extends ComputerScreen {
         int fx = x + FORM_LABEL_W;
         int fw = w - FORM_LABEL_W;
         nameBox = box(fx, formY(0), fw, PodSettings.MAX_NAME, "Winter Cup", "The pod's name");
+        descriptionButton = button("", fw, b -> writeDescription());
+        descriptionButton.setPosition(fx, formY(1));
         startsButton = button("", fw, b -> pickTime(true));
-        startsButton.setPosition(fx, formY(1));
+        startsButton.setPosition(fx, formY(2));
         tip(startsButton, START_TIP);
         endsButton = button("", fw, b -> pickTime(false));
-        endsButton.setPosition(fx, formY(2));
+        endsButton.setPosition(fx, formY(3));
         tip(endsButton, END_TIP);
-        lengthButton = button("", 68, b -> toggle(lengthButton, this::lengthMenu));
-        lengthButton.setPosition(fx, formY(3));
+        lengthButton = button("", 68, b -> toggleMenu(lengthButton, this::lengthMenu));
+        lengthButton.setPosition(fx, formY(4));
         tip(lengthButton, "Set the end from the start: a day, a week, a month and so on");
-        repeatButton = button("", fw - 72, b -> toggle(repeatButton, this::repeatMenu));
-        repeatButton.setPosition(fx + 72, formY(3));
+        repeatButton = button("", fw - 72, b -> toggleMenu(repeatButton, this::repeatMenu));
+        repeatButton.setPosition(fx + 72, formY(4));
         tip(repeatButton, REPEAT_TIP);
-        cashBox = box(fx, formY(4), 76, 14, "50000", "Starting cash");
+        cashBox = box(fx, formY(5), 76, 14, "50000", "Starting cash");
         tip(cashBox, CASH_TIP);
-        hoursButton = button("", fw, b -> toggle(hoursButton, this::hoursMenu));
-        hoursButton.setPosition(fx, formY(5));
-        shortBox = box(fx, formY(6), 34, 4, "100", "Short limit in percent of net worth");
+        hoursButton = button("", fw, b -> toggleMenu(hoursButton, this::hoursMenu));
+        hoursButton.setPosition(fx, formY(6));
+        shortBox = box(fx, formY(7), 34, 4, "100", "Short limit in percent of net worth");
         tip(shortBox, SHORT_TIP);
         int half = (w - 4) / 2;
         feesButton = button("", half, b -> {
             if (draft != null) draft.borrowFees = !draft.borrowFees;
         });
-        feesButton.setPosition(x, formY(7));
+        feesButton.setPosition(x, formY(8));
         tip(feesButton, FEES_TIP);
         dayTradesButton = button("", w - half - 4, b -> {
             if (draft != null) draft.dayTradeLimit = !draft.dayTradeLimit;
         });
-        dayTradesButton.setPosition(x + half + 4, formY(7));
+        dayTradesButton.setPosition(x + half + 4, formY(8));
         tip(dayTradesButton, DAY_TRADES_TIP);
+        inviteNewButton = button("", w, b -> {
+            if (draft != null) draft.inviteNew = !draft.inviteNew;
+        });
+        inviteNewButton.setPosition(x, formY(9));
+        tip(inviteNewButton, INVITE_NEW_TIP);
         fillForm();
         nameBox.setResponder(s -> {
             if (draft != null) draft.name = s;
@@ -300,11 +314,6 @@ public class CompetitionsScreen extends ComputerScreen {
     private void tip(AbstractWidget widget, String text) {
         if (text.equals(tips.put(widget, text))) return;
         widget.setTooltip(text.isEmpty() ? null : Tooltip.create(Component.literal(text)));
-    }
-
-    @Override
-    public void tick() {
-        if (ComputerDesktop.tooFar(minecraft, computerPos)) onClose();
     }
 
     // ---------------------------------------------------------------------------------- the pods
@@ -402,6 +411,13 @@ public class CompetitionsScreen extends ComputerScreen {
         windows.all().forEach(FloatingWindow::close);
     }
 
+    private void writeDescription() {
+        if (draft == null) return;
+        windows.all().forEach(FloatingWindow::close);
+        setFocused(null);
+        windows.open(new DescriptionWindow(font, draft, frameX + 12, frameY + ComputerDesktop.TITLE_H + 10));
+    }
+
     private void pickTime(boolean start) {
         PodDraft d = draft;
         if (d == null) return;
@@ -444,10 +460,6 @@ public class CompetitionsScreen extends ComputerScreen {
             }
         }
         if (ClientMarketData.feedbackAt() >= sentAt && !ClientMarketData.feedbackSuccess()) sent = null;
-    }
-
-    private void toggle(AbstractWidget anchor, java.util.function.Supplier<DropdownMenu> open) {
-        menu = menu != null && menu.isFor(anchor) ? null : open.get();
     }
 
     private DropdownMenu lengthMenu() {
@@ -543,11 +555,12 @@ public class CompetitionsScreen extends ComputerScreen {
         if (inviteFor.isEmpty()) {
             if (draft == null || draft.invites.remove(name)) return;
             if (draft.invites.size() >= Pod.MAX_MEMBERS - 1) {
+                toasted.clear();
                 toast("Invite players", "A pod can have at most " + Pod.MAX_MEMBERS + " players");
                 return;
             }
             draft.invites.add(name);
-            toast("Picked " + name, "They're invited when you create the pod");
+            toast("Picked ", List.of(name), "They're invited when you create the pod");
         } else if (inviteStatus(name).isEmpty()) {
             expectInvites(inviteFor, List.of(name));
             send(new PodAction(Action.INVITE, inviteFor, name, 0));
@@ -573,16 +586,32 @@ public class CompetitionsScreen extends ComputerScreen {
             List<String> done = names.stream().filter(n -> isWaiting(pod, n)).toList();
             if (done.isEmpty()) return;
             done.forEach(names::remove);
-            String who = done.size() <= 2 ? String.join(" and ", done) : done.size() + " players";
-            toast("Invited " + who, "They have 1 day to join " + pod.settings().name());
+            toast("Invited ", done, "They have 1 day to join " + pod.settings().name());
         });
         inviting.values().removeIf(Set::isEmpty);
         if (System.currentTimeMillis() - invitingSince > ANSWER_MS) inviting.clear();
     }
 
-    /** A notification in the top right corner. */
+    /** How long a notification stays, about: names that follow within this time go into the same one. */
+    private static final long TOAST_MS = 5_000;
+    private static final Set<String> toasted = new LinkedHashSet<>();
+    private static String toastedWhat = "";
+    private static long toastedAt;
+
+    /** A notification about players: "Invited Ben", and "Invited 12 players" after more of them, instead of a pile of notifications. */
+    private void toast(String what, List<String> names, String text) {
+        long now = System.currentTimeMillis();
+        String kind = what + text;
+        if (!kind.equals(toastedWhat) || now - toastedAt > TOAST_MS) toasted.clear();
+        toastedWhat = kind;
+        toastedAt = now;
+        toasted.addAll(names);
+        toast(what + (toasted.size() <= 2 ? String.join(" and ", toasted) : toasted.size() + " players"), text);
+    }
+
+    /** A notification in the top right corner. It takes the place of the last one. */
     private void toast(String title, String text) {
-        SystemToast.add(minecraft.gui.toastManager(), INVITE_TOAST, Component.literal(title), Component.literal(text));
+        SystemToast.addOrUpdate(minecraft.gui.toastManager(), INVITE_TOAST, Component.literal(title), Component.literal(text));
     }
 
     private void addPrizeCash() {
@@ -636,10 +665,11 @@ public class CompetitionsScreen extends ComputerScreen {
         serverButton.visible = admin;
         claimButton.visible = data != null && !data.parcels().isEmpty();
 
-        for (AbstractWidget w : List.of(nameBox, cashBox, shortBox, startsButton, endsButton, lengthButton, repeatButton, hoursButton, feesButton, dayTradesButton)) {
+        for (AbstractWidget w : List.of(nameBox, descriptionButton, cashBox, shortBox, startsButton, endsButton, lengthButton, repeatButton, hoursButton, feesButton, dayTradesButton)) {
             w.visible = form;
         }
-        boolean inviting = pod != null && pod.yours() && !pod.server() && pod.open() && tab == Tab.PLAYERS;
+        inviteNewButton.visible = form && draft.server;
+        boolean inviting = pod != null && pod.yours() && !pod.server() && !pod.ended() && !over(pod) && tab == Tab.PLAYERS;
         inviteButton.visible = inviting;
         boolean rewarding = pod != null && pod.yours() && !pod.ended() && tab == Tab.REWARDS;
         prizeBox.visible = prizeCashButton.visible = prizeItemsButton.visible = prizeBackButton.visible = rewarding;
@@ -664,6 +694,9 @@ public class CompetitionsScreen extends ComputerScreen {
             actions[i] = null;
         }
         if (form) {
+            String about = draft.description.strip().replace('\n', ' ');
+            descriptionButton.setMessage(Component.literal(about.isEmpty() ? "Write one..." : ellipsize(about, descriptionButton.getWidth() - 10)));
+            tip(descriptionButton, DESCRIPTION_TIP + (about.isEmpty() ? "" : "\n\n" + draft.description.strip()));
             startsButton.setMessage(Component.literal(format(LONG_DATE, draft.startsAt)));
             endsButton.setMessage(Component.literal(format(LONG_DATE, draft.endsAt)));
             tip(startsButton, draft.server ? SERVER_START_TIP : START_TIP);
@@ -673,8 +706,9 @@ public class CompetitionsScreen extends ComputerScreen {
             tip(hoursButton, HOURS_TIP + " " + hoursTip(draft.hours));
             feesButton.setMessage(Component.literal("Borrow fees: " + (draft.borrowFees ? "on" : "off")));
             dayTradesButton.setMessage(Component.literal("Day trade rule: " + (draft.dayTradeLimit ? "on" : "off")));
+            inviteNewButton.setMessage(Component.literal("Invite new players: " + (draft.inviteNew ? "on" : "off")));
             action(0, waiting() ? "Sending..." : !draft.isNew() ? "Save" : draft.server ? "Create" : "Create pod",
-                    draft.server ? "Set the season up. Nobody sees it until you invite everyone, so you can add rewards first"
+                    draft.isNew() && draft.server ? "Set the season up. Nobody sees it until you invite everyone, so you can add rewards first"
                     : draft.isNew() ? "Make the pod. You can invite players and add rewards next, and change all of this until it starts"
                     : draft.later ? "Change the next season. The one that's on now stays as it is" : "Everyone in the pod is told about the change",
                     !waiting() && draft.problem(System.currentTimeMillis()) == null, this::submit);
@@ -691,6 +725,7 @@ public class CompetitionsScreen extends ComputerScreen {
         for (FloatingWindow w : windows.all()) {
             if (w instanceof ItemPickerWindow p && (!rewarding || !p.podId.equals(pod.id()) || p.place != prizePlace)) w.close();
             if (w instanceof DateTimeWindow && !form) w.close();
+            if (w instanceof DescriptionWindow d && !(form && d.isFor(draft))) w.close();
             if (w instanceof InviteWindow && w != inviteWindowFor(form, pod)) w.close();
         }
     }
@@ -699,8 +734,8 @@ public class CompetitionsScreen extends ComputerScreen {
         String name = pod.settings().name();
         boolean manage = pod.server() && pod.yours();
         if (manage && tab == Tab.PLAYERS && !pod.ended() && !over(pod)) {
-            action(3, "Invite all", "Ask everyone to join. Players who are online get a message now, others when they come back. Nobody is added by themself. "
-                    + "Players who already answered aren't asked again", true, () -> send(PodAction.of(Action.ANNOUNCE, pod.id())));
+            action(3, "Invite all", "Ask everyone to join. Players who are online get one message now, others when they come back. Nobody is added by themself. "
+                    + "Players who answered, or were asked in the last day, don't get another one", true, () -> send(PodAction.of(Action.ANNOUNCE, pod.id())));
             if (pod.running()) {
                 risky(4, Action.CANCEL, pod, "Cancel season", "Sure? Cancel it", "Call it off for everyone. Nobody wins, and it doesn't come back");
             } else if (pod.joined()) {
@@ -718,9 +753,9 @@ public class CompetitionsScreen extends ComputerScreen {
             }
         } else if (pod.open() && pod.yours()) {
             risky(0, Action.START, pod, "Start now", "Sure? Start it", pod.server() ? "Start the season right away. Players can still join, but the settings "
-                    + "can't change" : "Start the season right away. Nobody can join after that, and the settings can't change");
+                    + "can't change" : "Start the season right away. Players you invite can still join, but the settings can't change");
             action(1, "Edit", "Change the name, times and rules", true, () -> {
-                draft = PodDraft.of(pod.id(), pod.settings());
+                draft = PodDraft.of(pod.id(), pod.settings(), pod.server());
                 openForm();
             });
             risky(2, Action.CANCEL, pod, pod.server() ? "Cancel it" : "Cancel pod", "Sure? Cancel it",
@@ -749,7 +784,7 @@ public class CompetitionsScreen extends ComputerScreen {
     public void extractRenderState(GuiGraphicsExtractor g, int realMouseX, int realMouseY, float partial) {
         updateWidgets();
         if (menu != null && !menu.anchorShown()) menu = null;
-        boolean covered = menu != null || windows.isOver(realMouseX, realMouseY);
+        boolean covered = covered(realMouseX, realMouseY);
         int mouseX = covered ? -1000 : realMouseX;
         int mouseY = covered ? -1000 : realMouseY;
         hits.clear();
@@ -764,16 +799,20 @@ public class CompetitionsScreen extends ComputerScreen {
         drawMessage(g);
 
         super.extractRenderState(g, mouseX, mouseY, partial);
-        ComputerDesktop.drawTaskbar(g, font, width, height, ComputerDesktop.App.COMPETITIONS, menu != null && menu == appsMenu, mouseX, mouseY);
-        boolean underMenu = menu != null;
-        windows.draw(g, font, underMenu ? -1000 : realMouseX, underMenu ? -1000 : realMouseY, width, height - ComputerDesktop.TASKBAR_H);
-        if (menu != null) menu.draw(g, font, realMouseX, realMouseY);
+        drawOnTop(g, realMouseX, realMouseY);
     }
 
     /** What the server answered, or what's wrong in the form. */
     private void drawMessage(GuiGraphicsExtractor g) {
-        String text = ClientMarketData.feedback();
+        // Answers from the server show in the window that's in use.
+        String text = isBehind() ? "" : ClientMarketData.feedback();
         int color = ClientMarketData.feedbackSuccess() ? Theme.GREEN : Theme.RED;
+        // A server season's form has one more row, so what's wrong in it goes here.
+        String problem = editing && draft != null && draft.server ? draft.problem(System.currentTimeMillis()) : null;
+        if (problem != null) {
+            text = problem;
+            color = Theme.RED;
+        }
         if (text.isEmpty()) return;
         int y = buttonsY() + BUTTON_H + 4;
         List<FormattedCharSequence> lines = font.split(Component.literal(text), frameW - 16);
@@ -861,6 +900,9 @@ public class CompetitionsScreen extends ComputerScreen {
             case PLAYERS -> {
                 if (pod.open()) drawPlayers(g, pod, mouseX, mouseY);
                 else drawStandings(g, pod, mouseX, mouseY);
+                if (ownInvite(pod)) {
+                    g.text(font, "Your invitation runs out in " + LimitTicket.timeLeft(pod.inviteEnds()), x, buttonsY() - 12, Theme.GOLD, false);
+                }
             }
             case RULES -> drawRules(g, pod, mouseX, mouseY);
             case REWARDS -> drawRewards(g, pod, mouseX, mouseY);
@@ -887,7 +929,7 @@ public class CompetitionsScreen extends ComputerScreen {
             }));
             x += w + 2;
         }
-        String count = plural(pod.players(), "player") + (pod.waiting().isEmpty() ? "" : ", " + pod.waiting().size() + " invited");
+        String count = pod.waiting().isEmpty() ? plural(pod.players(), "player") : pod.players() + " in, " + pod.waiting().size() + " invited";
         if (tab == Tab.PLAYERS) right(g, count, paneX() + paneW(), y + 3, Theme.DIM);
     }
 
@@ -903,25 +945,21 @@ public class CompetitionsScreen extends ComputerScreen {
             int n = i + scroll;
             boolean in = n < pod.members().size();
             PodPayloads.MemberEntry m = in ? pod.members().get(n) : null;
-            PodPayloads.WaitingEntry asked = in ? null : pod.waiting().get(n - pod.members().size());
-            String name = in ? m.name() : asked.name();
-            boolean owner = in && name.equals(pod.owner());
             int ry = y + i * ROW_H;
             boolean hover = inside(mouseX, mouseY, x, ry, w, ROW_H);
             if (hover) g.fill(x, ry, x + w, ry + ROW_H, Theme.HOVER);
             g.fill(x + 2, ry + 4, x + 5, ry + 7, in ? Theme.GREEN : Theme.DIM);
-            g.text(font, name + (in && m.you() ? " (you)" : ""), x + 10, ry + 2, in ? m.you() ? Theme.ACCENT : Theme.TEXT : Theme.LABEL, false);
-            boolean removable = pod.yours() && !owner;
-            right(g, owner ? "made the pod" : in ? "in" : "invited, " + LimitTicket.timeLeft(asked.until()) + " left", x + w - (removable ? 14 : 2), ry + 2, Theme.DIM);
-            if (removable) {
-                boolean overX = hover && mouseX >= x + w - 12;
-                g.text(font, "\u2715", x + w - 9, ry + 2, overX ? Theme.RED : Theme.DIM, false);
-                if (overX) tooltip(g, in ? "Remove " + name + " from the pod" : "Take the invitation back", mouseX, mouseY);
-                hits.add(new Hit(x + w - 12, ry, x + w, ry + ROW_H, () -> send(new PodAction(Action.REMOVE, pod.id(), name, 0))));
+            if (!in) {
+                drawWaiting(g, pod, pod.waiting().get(n - pod.members().size()), x + 10, x, w, ry, hover, mouseX, mouseY);
+                continue;
             }
+            boolean owner = m.name().equals(pod.owner());
+            g.text(font, m.name() + (m.you() ? " (you)" : ""), x + 10, ry + 2, m.you() ? Theme.ACCENT : Theme.TEXT, false);
+            boolean removable = pod.yours() && !owner;
+            right(g, owner ? "made the pod" : "in", x + w - (removable ? 14 : 2), ry + 2, Theme.DIM);
+            if (removable) removeCross(g, pod, m.name(), "Remove " + m.name() + " from the pod", x + w, ry, hover, mouseX, mouseY);
         }
         thumb(g, x + w + 2, y, rows * ROW_H, rows, total, scroll);
-        if (ownInvite(pod)) g.text(font, "Your invitation runs out in " + LimitTicket.timeLeft(pod.inviteEnds()), x, buttonsY() - 12, Theme.GOLD, false);
         if (total == 0) {
             g.textWithWordWrap(font, Component.literal(pod.announced() ? "Nobody has joined yet." : "Players can't see this season yet. Add rewards first if you "
                     + "like, then press Invite all. Everyone picks for themself whether they join."), x, y + 2, w, Theme.DIM, false);
@@ -929,6 +967,22 @@ public class CompetitionsScreen extends ComputerScreen {
             g.textWithWordWrap(font, Component.literal("Just you so far. Invite players, or start it alone to practice."), x, y + ROW_H + 6, w,
                     Theme.DIM, false);
         }
+    }
+
+    /** A row for someone who hasn't answered their invitation yet. Its highlight is already there. */
+    private void drawWaiting(GuiGraphicsExtractor g, PodEntry pod, PodPayloads.WaitingEntry asked, int nameX, int x, int w, int ry, boolean hover,
+                             int mouseX, int mouseY) {
+        g.text(font, asked.name(), nameX, ry + 2, Theme.LABEL, false);
+        right(g, "invited, " + LimitTicket.timeLeft(asked.until()) + " left", x + w - (pod.yours() ? 14 : 2), ry + 2, Theme.DIM);
+        if (pod.yours()) removeCross(g, pod, asked.name(), "Take the invitation back", x + w, ry, hover, mouseX, mouseY);
+    }
+
+    /** The X at the end of a row that takes someone out of the pod. */
+    private void removeCross(GuiGraphicsExtractor g, PodEntry pod, String name, String tip, int right, int ry, boolean hover, int mouseX, int mouseY) {
+        boolean over = hover && mouseX >= right - 12;
+        g.text(font, "\u2715", right - 9, ry + 2, over ? Theme.RED : Theme.DIM, false);
+        if (over) tooltip(g, tip, mouseX, mouseY);
+        hits.add(new Hit(right - 12, ry, right, ry + ROW_H, () -> send(new PodAction(Action.REMOVE, pod.id(), name, 0))));
     }
 
     /** True while the player has an invitation that runs out. A server season's doesn't. */
@@ -952,12 +1006,18 @@ public class CompetitionsScreen extends ComputerScreen {
         right(g, "Gain", x + w, y, Theme.LABEL);
         g.fill(x, y + 9, x + w, y + 10, Theme.BORDER);
         y += 13;
-        int total = pod.members().size();
+        // Then the players who were invited while the season was on and haven't answered.
+        int total = pod.members().size() + pod.waiting().size();
         int rows = scrollRows(total, listBottom() - y);
         for (int i = 0; i < rows && i + scroll < total; i++) {
-            PodPayloads.MemberEntry m = pod.members().get(i + scroll);
             int ry = y + i * ROW_H;
             boolean hover = inside(mouseX, mouseY, x, ry, w, ROW_H);
+            if (i + scroll >= pod.members().size()) {
+                if (hover) g.fill(x, ry, x + w, ry + ROW_H, Theme.HOVER);
+                drawWaiting(g, pod, pod.waiting().get(i + scroll - pod.members().size()), x + 22, x, w, ry, hover, mouseX, mouseY);
+                continue;
+            }
+            PodPayloads.MemberEntry m = pod.members().get(i + scroll);
             if (m.you()) g.fill(x, ry, x + w, ry + ROW_H, Theme.SELECTED);
             else if (hover) g.fill(x, ry, x + w, ry + ROW_H, Theme.HOVER);
             if (m.left()) g.text(font, "-", x + 7, ry + 2, Theme.DIM, false);
@@ -978,7 +1038,22 @@ public class CompetitionsScreen extends ComputerScreen {
 
     private void drawRules(GuiGraphicsExtractor g, PodEntry pod, int mouseX, int mouseY) {
         PodSettings s = pod.settings();
-        int y = contentY();
+        int from = contentY();
+        int bottom = listBottom();
+        if (mouseY < from || mouseY >= bottom) mouseX = mouseY = -1000;
+        int firstHit = hits.size();
+        g.enableScissor(paneX(), from, paneX() + paneW(), bottom);
+        int start = from - scroll * ROW_H;
+        int y = start;
+        if (!s.description().isEmpty()) {
+            // What the creator wrote, in a box above the rules.
+            List<FormattedCharSequence> lines = font.split(Component.literal(s.description()), paneW() - 12);
+            int h = lines.size() * 10 + 6;
+            g.fill(paneX(), y, paneX() + paneW(), y + h, Theme.PANEL);
+            g.fill(paneX(), y, paneX() + 2, y + h, Theme.ACCENT);
+            for (int i = 0; i < lines.size(); i++) g.text(font, lines.get(i), paneX() + 7, y + 4 + i * 10, Theme.TEXT, Theme.SHADOW);
+            y += h + 3;
+        }
         y = rule(g, y, pod.open() ? "Starts" : "Started", format(LONG_DATE, s.startsAt()), (pod.server() ? SERVER_START_TIP : START_TIP) + newYork(s.startsAt()), mouseX, mouseY);
         y = rule(g, y, pod.ended() ? "Ended" : "Ends", format(LONG_DATE, pod.ended() ? pod.endedAt() : s.endsAt()),
                 END_TIP + newYork(pod.ended() ? pod.endedAt() : s.endsAt()), mouseX, mouseY);
@@ -998,20 +1073,39 @@ public class CompetitionsScreen extends ComputerScreen {
                         i -> send(new PodAction(Action.REPEAT, pod.id(), "", i)), font, width, height)));
             }
         }
+        if (pod.server()) {
+            int ry = y;
+            boolean on = s.inviteNew();
+            y = rule(g, y, "New players", on ? "Invited when they first join" : "Not invited, but can join", INVITE_NEW_TIP
+                    + (change ? " Click to turn it " + (on ? "off." : "on.") : ""), mouseX, mouseY);
+            if (change) hits.add(new Hit(paneX(), ry, paneX() + paneW(), ry + 13, () -> send(new PodAction(Action.INVITE_NEW, pod.id(), "", on ? 0 : 1))));
+        }
         if (pod.next() != null) {
             int ry = y;
             y = rule(g, y, "Next season", format(LONG_DATE, pod.next().startsAt()), "The next season: " + format(LONG_DATE, pod.next().startsAt()) + " to "
                     + format(LONG_DATE, pod.next().endsAt()) + ". " + pod.next().describe() + "." + (change ? " Click to change it." : ""), mouseX, mouseY);
             if (change) {
                 hits.add(new Hit(paneX(), ry, paneX() + paneW(), ry + 13, () -> {
-                    draft = PodDraft.later(pod.id(), pod.next());
+                    draft = PodDraft.later(pod.id(), pod.next(), pod.server());
                     openForm();
                 }));
             }
         }
-        String note = "The highest net worth at the end wins." + (y > contentY() + 7 * 13 ? "" : " Season cash is only for the season: it never goes into a "
+        String note = "The highest net worth at the end wins." + (y > contentY() + 7 * 13 && s.description().isEmpty() ? "" : " Season cash is only for the season: it never goes into a "
                 + "main account.");
-        g.textWithWordWrap(font, Component.literal(note), paneX(), y + 6, paneW(), Theme.DIM, false);
+        g.textWithWordWrap(font, Component.literal(note), paneX(), y + 6, paneW() - 6, Theme.DIM, false);
+        y += 6 + font.split(Component.literal(note), paneW() - 6).size() * 9;
+        g.disableScissor();
+
+        int total = y - start;
+        maxScroll = Math.max(0, (total - (bottom - from) + ROW_H - 1) / ROW_H);
+        scroll = Math.min(scroll, maxScroll);
+        if (maxScroll > 0) thumb(g, paneX() + paneW() + 2, from, bottom - from, bottom - from, total, Math.min(scroll * ROW_H, total - (bottom - from)));
+        // Rows that are scrolled out of view can't be clicked.
+        for (int i = firstHit; i < hits.size(); i++) {
+            Hit h = hits.get(i);
+            hits.set(i, new Hit(h.x1(), Math.max(from, h.y1()), h.x2(), Math.min(bottom, h.y2()), h.click()));
+        }
     }
 
     private int rule(GuiGraphicsExtractor g, int y, String label, String value, String tip, int mouseX, int mouseY) {
@@ -1084,18 +1178,19 @@ public class CompetitionsScreen extends ComputerScreen {
         int w = paneW();
         g.text(font, ellipsize(draft.later ? "Change the next season" : !draft.isNew() ? "Change the settings" : draft.server ? "New server season" : "New pod", w), x, top(), Theme.ACCENT, Theme.SHADOW);
         formLabel(g, 0, "Name", "Up to " + PodSettings.MAX_NAME + " characters", mouseX, mouseY);
-        formLabel(g, 1, "Starts", draft.server ? SERVER_START_TIP : START_TIP, mouseX, mouseY);
-        formLabel(g, 2, "Ends", END_TIP, mouseX, mouseY);
-        formLabel(g, 3, "Lasts, repeats", REPEAT_TIP, mouseX, mouseY);
-        formLabel(g, 4, "Starting cash", CASH_TIP, mouseX, mouseY);
-        formLabel(g, 5, "Trading", HOURS_TIP, mouseX, mouseY);
-        formLabel(g, 6, "Short limit", SHORT_TIP, mouseX, mouseY);
+        formLabel(g, 1, "Description", DESCRIPTION_TIP, mouseX, mouseY);
+        formLabel(g, 2, "Starts", draft.server ? SERVER_START_TIP : START_TIP, mouseX, mouseY);
+        formLabel(g, 3, "Ends", END_TIP, mouseX, mouseY);
+        formLabel(g, 4, "Lasts, repeats", REPEAT_TIP, mouseX, mouseY);
+        formLabel(g, 5, "Starting cash", CASH_TIP, mouseX, mouseY);
+        formLabel(g, 6, "Trading", HOURS_TIP, mouseX, mouseY);
+        formLabel(g, 7, "Short limit", SHORT_TIP, mouseX, mouseY);
         int fx = x + FORM_LABEL_W;
-        g.text(font, ellipsize(short$(PodSettings.MIN_CASH) + " to " + short$(PodSettings.MAX_CASH), w - FORM_LABEL_W - 82), fx + 82, formY(4) + 4, Theme.DIM, false);
-        g.text(font, ellipsize("% of net worth, 0 is off", w - FORM_LABEL_W - 38), fx + 38, formY(6) + 4, Theme.DIM, false);
+        g.text(font, ellipsize(short$(PodSettings.MIN_CASH) + " to " + short$(PodSettings.MAX_CASH), w - FORM_LABEL_W - 82), fx + 82, formY(5) + 4, Theme.DIM, false);
+        g.text(font, ellipsize("% of net worth, 0 is off", w - FORM_LABEL_W - 38), fx + 38, formY(7) + 4, Theme.DIM, false);
         String problem = draft.problem(System.currentTimeMillis());
-        if (problem != null) {
-            int py = formY(8) + 1;
+        if (problem != null && !draft.server) {
+            int py = formY(9) + 1;
             List<FormattedCharSequence> lines = font.split(Component.literal(problem), w);
             for (int i = 0; i < lines.size() && i < 2; i++) g.text(font, lines.get(i), x, py + i * 10, Theme.RED, Theme.SHADOW);
         }
@@ -1173,27 +1268,16 @@ public class CompetitionsScreen extends ComputerScreen {
     // ---------------------------------------------------------------------------------- input
 
     @Override
+    protected void leaveWindows() {
+        if (typingInvite() != null) typingInvite().stopTyping();
+        if (typingDescription() != null) typingDescription().stopTyping();
+    }
+
+    @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         double mx = event.x();
         double my = event.y();
-        if (menu != null) {
-            DropdownMenu open = menu;
-            // A pick can open another menu or screen, so only close the one that was clicked.
-            if (open.clicked(mx, my) && menu == open) menu = null;
-            return true;
-        }
-        if (windows.mouseClicked(mx, my)) return true;
-        if (typingInvite() != null) typingInvite().stopTyping();
-        if (windowButtonAt(mx, my) != 0) {
-            minecraft.gui.setScreen(new DesktopScreen(computerPos));
-            return true;
-        }
-        int spot = ComputerDesktop.at(width, height, mx, my);
-        if (spot == ComputerDesktop.APPS_BUTTON) {
-            menu = appsMenu = ComputerDesktop.appsMenu(font, width, height, minecraft, computerPos, this);
-            return true;
-        }
-        if (ComputerDesktop.openFromTaskbar(spot, minecraft, computerPos, ComputerDesktop.App.COMPETITIONS)) return true;
+        if (frameClicked(event, doubleClick)) return true;
         for (Hit hit : List.copyOf(hits)) {
             if (hit.contains(mx, my)) {
                 hit.click().run();
@@ -1204,23 +1288,8 @@ public class CompetitionsScreen extends ComputerScreen {
     }
 
     @Override
-    public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
-        if (menu != null || windows.mouseDragged(event.x(), event.y())) return true;
-        return super.mouseDragged(event, dx, dy);
-    }
-
-    @Override
-    public boolean mouseReleased(MouseButtonEvent event) {
-        return windows.mouseReleased() || super.mouseReleased(event);
-    }
-
-    @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-        if (menu != null) {
-            if (menu.contains(mouseX, mouseY)) menu.scrolled(scrollY);
-            return true;
-        }
-        if (windows.mouseScrolled(mouseX, mouseY, scrollY)) return true;
+        if (frameScrolled(mouseX, mouseY, scrollX, scrollY)) return true;
         int by = (int) Math.signum(scrollY);
         if (mouseX < paneX() - 4) listScroll = Math.max(0, listScroll - by);
         else scroll = Math.max(0, Math.min(maxScroll, scroll - by));
@@ -1229,6 +1298,7 @@ public class CompetitionsScreen extends ComputerScreen {
 
     @Override
     public boolean charTyped(CharacterEvent event) {
+        if (typingDescription() != null) return menu == null && typingDescription().charTyped(event);
         InviteWindow open = typingInvite();
         return open != null ? menu == null && open.charTyped(event) : super.charTyped(event);
     }
@@ -1239,33 +1309,19 @@ public class CompetitionsScreen extends ComputerScreen {
         return null;
     }
 
+    private DescriptionWindow typingDescription() {
+        for (FloatingWindow w : windows.all()) if (w instanceof DescriptionWindow d && d.typing()) return d;
+        return null;
+    }
+
     @Override
     public boolean keyPressed(KeyEvent event) {
-        if (menu != null) {
-            if (event.isEscape()) {
-                menu = null;
-                return true;
-            }
-            if (event.isUp() || event.isDown()) {
-                menu.move(event.isUp() ? -1 : 1);
-                return true;
-            }
-            if (event.isSelection()) {
-                DropdownMenu picked = menu;
-                menu = null;
-                picked.pickHighlighted();
-                return true;
-            }
-        }
+        if (menuKey(event)) return true;
+        if (!event.isEscape() && typingDescription() != null) return typingDescription().keyPressed(event);
         if (!event.isEscape() && typingInvite() != null) return typingInvite().keyPressed(event);
         if (event.isEscape()) {
-            // Escape closes the window on top first, then the form, then the Computer.
-            List<FloatingWindow> open = windows.all();
-            if (!open.isEmpty()) {
-                open.get(open.size() - 1).close();
-                open.removeIf(FloatingWindow::isClosed);
-                return true;
-            }
+            // Escape closes the window on top first, then the form, then this window, then the Computer.
+            if (closeTopWindow()) return true;
             if (editing && draft != null) {
                 editing = false;
                 setFocused(null);

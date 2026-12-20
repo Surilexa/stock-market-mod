@@ -39,6 +39,7 @@ import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -61,6 +62,8 @@ public final class PodService {
     private static final long INVITE_AGAIN_MS = 60_000;
     /** When someone last got a message about an invitation, by who sent it and who got it. */
     private static final Map<String, Long> invitedAt = new HashMap<>();
+    /** With more people in a pod than this, its creator sees who joins in the app instead of getting a message for each of them. */
+    private static final int QUIET_ABOVE = 10;
     /** A season's last prices may be this old. */
     private static final long SETTLE_PRICE_AGE_MS = 60_000;
     private static final int SETTLE_TIMEOUT_S = 20;
@@ -97,9 +100,9 @@ public final class PodService {
         return pod.server && isAdmin(player) ? Pod.SERVER : player.getUUID();
     }
 
-    /** Tells a pod's creator something. A server-wide season has none. */
+    /** Tells a small pod's creator what one player did. In a big one that would flood their chat, and a server-wide season has no creator. */
     private static void tellOwner(ServerPlayer from, Pod pod, String message, boolean good) {
-        if (!pod.server) Notices.tell(server(from), pod.owner, message, good);
+        if (!pod.server && pod.playing() + pod.invited.size() <= QUIET_ABOVE) Notices.tell(server(from), pod.owner, message, good);
     }
 
     /** Saves the pods and shows the change to everyone it's about, plus {@code also}. */
@@ -173,19 +176,31 @@ public final class PodService {
                 + (pod.next == null ? "" : ". The next season starts " + MarketHours.describeNewYorkTime(pod.next.startsAt())));
     }
 
+    /** Changes whether a server-wide season invites players who are new on the server. */
+    public static TradeResult inviteNew(ServerPlayer player, Pod pod, boolean on) {
+        String problem = pods().inviteNew(pod, actor(player, pod), on, System.currentTimeMillis());
+        if (problem != null) return TradeResult.fail(problem);
+        changed(pod);
+        return TradeResult.ok(on ? "New players are invited to " + pod.name() + " when they first join the server"
+                : "New players aren't invited to " + pod.name() + " any more. They can still join it in Competitions");
+    }
+
     /** Invites everyone on the server to a server-wide season. Players who are offline are asked when they join. */
     public static TradeResult announce(ServerPlayer player, Pod pod) {
         String problem = pods().announce(pod, actor(player, pod), System.currentTimeMillis());
         if (problem != null) return TradeResult.fail(problem);
         changed(pod);
         int asked = inviteEveryone(server(player), pod);
-        return TradeResult.ok("Invited everyone who's online and hasn't answered yet (" + asked + "). Others are asked when they join the server");
+        return TradeResult.ok((asked == 0 ? "Everyone who's online was already asked today" : "Invited " + asked + (asked == 1 ? " player" : " players")
+                + " who " + (asked == 1 ? "is" : "are") + " online") + ". Others are asked when they join the server");
     }
 
+    /** Sends one message to every player who is online and may be asked now, and returns how many that were. */
     private static int inviteEveryone(MinecraftServer server, Pod pod) {
         int asked = 0;
+        long now = System.currentTimeMillis();
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
-            if (!pod.isInvited(p.getUUID(), System.currentTimeMillis())) continue;
+            if (!pods().ask(pod, p.getUUID(), now)) continue;
             sendInvite(p, pod);
             asked++;
         }
@@ -234,21 +249,23 @@ public final class PodService {
         return TradeResult.ok("Invited " + exact + ". They have 1 day to answer");
     }
 
-    /** The chat message with Accept and Decline, plus a short line for players who are looking at a market screen. */
+    /** The chat message with Accept and Decline, and for a player's own pod also a short line on the screen. */
     private static void sendInvite(ServerPlayer player, Pod pod) {
         String invitation = pod.server ? "You're invited to " + pod.title() : pod.ownerName + " invited you to " + pod.title();
         String when = pod.state == Pod.State.RUNNING ? "that's on now, until " + MarketHours.describeNewYorkTime(pod.settings.endsAt())
                 : "from " + times(pod.settings);
-        player.sendSystemMessage(Component.literal(invitation).withStyle(ChatFormatting.GOLD)
-                .append(Component.literal((pod.server ? ", a trading season for the whole server " : ", a trading season ") + when + ": "
-                                + pod.settings.describe() + ". "
-                                + (pod.server ? "" : "The invitation runs out in " + left(pod.inviteEnds(player.getUUID())) + ". "))
-                        .withStyle(ChatFormatting.GRAY))
+        // Everyone on the server gets the one about a server-wide season, so that's a short line with the rules in its tooltip.
+        MutableComponent about = pod.server
+                ? Component.literal(", a season for the whole server ").withStyle(s -> s.withColor(ChatFormatting.GRAY)
+                        .withHoverEvent(new HoverEvent.ShowText(Component.literal("A trading season " + when + ": " + pod.settings.describe()))))
+                : Component.literal(", a trading season " + when + ": " + pod.settings.describe() + ". The invitation runs out in "
+                        + left(pod.inviteEnds(player.getUUID())) + ". ").withStyle(ChatFormatting.GRAY);
+        player.sendSystemMessage(Component.literal(invitation).withStyle(ChatFormatting.GOLD).append(about)
                 .append(button("Accept", "/stock pod accept " + pod.id, "Join " + pod.name(), ChatFormatting.GREEN)).append(" ")
                 .append(button("Decline", "/stock pod decline " + pod.id, "Turn it down", ChatFormatting.RED)));
-        if (Services.NETWORK.canSend(player, Payloads.TradeFeedback.TYPE)) {
-            Services.NETWORK.sendToPlayer(player, new Payloads.TradeFeedback(true, invitation
-                    + ". Answer in Competitions on a Computer, or in chat"));
+        // One from a player also shows on their screen. One that goes to the whole server stays in chat.
+        if (!pod.server && Services.NETWORK.canSend(player, Payloads.TradeFeedback.TYPE)) {
+            Services.NETWORK.sendToPlayer(player, new Payloads.TradeFeedback(true, invitation));
         }
     }
 
@@ -278,7 +295,7 @@ public final class PodService {
     }
 
     public static TradeResult decline(ServerPlayer player, Pod pod) {
-        String problem = pods().decline(pod, player.getUUID());
+        String problem = pods().decline(pod, player.getUUID(), System.currentTimeMillis());
         if (problem != null) return TradeResult.fail(problem);
         changed(pod, player.getUUID());
         tellOwner(player, pod, player.getPlainTextName() + " turned down your invitation to " + pod.name(), false);
@@ -304,7 +321,7 @@ public final class PodService {
         for (Map.Entry<UUID, Pod.Member> e : pod.members.entrySet()) if (e.getValue().name.equalsIgnoreCase(name)) target = e.getKey();
         if (target == null) return TradeResult.fail(name + " isn't in " + pod.name());
         boolean member = pod.members.containsKey(target);
-        String problem = pods().remove(pod, actor(player, pod), target);
+        String problem = pods().remove(pod, actor(player, pod), target, System.currentTimeMillis());
         if (problem != null) return TradeResult.fail(problem);
         changed(pod, target);
         Notices.tell(server(player), target, player.getPlainTextName() + (member ? " removed you from " : " took back your invitation to ")
@@ -482,10 +499,15 @@ public final class PodService {
     public static void tick(MinecraftServer server) {
         if (++ticks % 20 != 0) return;
         long now = System.currentTimeMillis();
+        Map<Pod, List<String>> expired = new LinkedHashMap<>();
         for (Pods.Expired e : pods().expireInvites(now)) {
             changed(e.pod(), e.player());
-            Notices.tell(server, e.pod().owner, e.name() + " didn't answer your invitation to " + e.pod().name() + " within a day, so it ran out", false);
+            expired.computeIfAbsent(e.pod(), p -> new ArrayList<>()).add(e.name());
         }
+        // One message for all of them, however many there were.
+        expired.forEach((pod, names) -> Notices.tell(server, pod.owner, names.size() == 1
+                ? names.get(0) + " didn't answer your invitation to " + pod.name() + " within a day, so it ran out"
+                : names.size() + " players didn't answer your invitation to " + pod.name() + " within a day, so those ran out", false));
         for (Pod pod : pods().all()) {
             if (pod.state == Pod.State.OPEN && now >= pod.settings.startsAt()) {
                 if (now < pod.settings.endsAt()) {
@@ -509,9 +531,7 @@ public final class PodService {
     /** Starts the season at its planned time. */
     private static void start(MinecraftServer server, Pod pod, long now) {
         boolean quiet = pod.server && !pod.announced;
-        List<UUID> invited = List.copyOf(pod.invited.keySet());
         pod.start(now);
-        invited.forEach(PodSync::queue);
         started(server, pod);
         if (quiet) inviteEveryone(server, pod); // nobody could join yet
     }
@@ -519,10 +539,8 @@ public final class PodService {
     /** The creator starts the season right away. */
     public static TradeResult start(ServerPlayer player, Pod pod) {
         boolean quiet = pod.server && !pod.announced;
-        List<UUID> invited = List.copyOf(pod.invited.keySet());
         String problem = pods().startNow(pod, actor(player, pod), System.currentTimeMillis());
         if (problem != null) return TradeResult.fail(problem);
-        invited.forEach(PodSync::queue);
         started(server(player), pod);
         if (quiet) inviteEveryone(server(player), pod);
         return TradeResult.ok(pod.name() + " has started");
@@ -556,7 +574,7 @@ public final class PodService {
     private static String cancelled(MinecraftServer server, Pod pod, String why, UUID by) {
         List<UUID> involved = new ArrayList<>(pod.members.keySet());
         involved.addAll(pod.invited.keySet());
-        List<Pods.Payout> back = pods().cancel(pod);
+        List<Pods.Payout> back = pods().cancel(pod, System.currentTimeMillis());
         changed(pod);
         for (Pods.Payout p : back) payCash(p.player(), p.cash(), pod, p.place(), true);
         String rewards = back.isEmpty() ? "" : ". The rewards are yours again"
@@ -591,6 +609,7 @@ public final class PodService {
     }
 
     private static void finish(MinecraftServer server, Pod pod) {
+        pod.invited.keySet().forEach(PodSync::queue); // their invitations end with the season
         List<Pods.Payout> payouts = pods().finish(pod, Trader.quotes(), System.currentTimeMillis());
         changed(pod);
         for (Pods.Payout p : payouts) payCash(p.player(), p.cash(), pod, p.place(), p.returned());
@@ -663,11 +682,17 @@ public final class PodService {
 
     // ------------------------------------------------------------------------------------- joining
 
-    /** Reminds a player who just joined about open invitations and rewards to pick up. */
+    /** Tells a player who just joined the server about open invitations and rewards to pick up. Server-wide seasons only ask once. */
     public static void onJoin(ServerPlayer player) {
         UUID id = player.getUUID();
         if (pods().rename(id, player.getPlainTextName())) AccountStore.get().markPodsChanged();
-        for (Pod pod : pods().of(id)) if (pod.isInvited(id, System.currentTimeMillis())) sendInvite(player, pod);
+        long now = System.currentTimeMillis();
+        long firstPlayed = AccountStore.get().getOrCreate(id, player.getPlainTextName()).createdAt;
+        for (Pod pod : pods().of(id)) {
+            if (!pod.isInvited(id, now)) continue;
+            if (!pod.server || pods().greet(pod, id, firstPlayed, now)) sendInvite(player, pod);
+            if (pod.server) AccountStore.get().markPodsChanged();
+        }
         if (!pods().parcels(id).isEmpty()) {
             player.sendSystemMessage(Component.literal("Season rewards are waiting for you. ").withStyle(ChatFormatting.GOLD)
                     .append(button("Open", "/stock pod rewards", "See them and take them out", ChatFormatting.GREEN)));

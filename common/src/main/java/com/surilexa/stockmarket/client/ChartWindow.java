@@ -7,7 +7,7 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 
 import java.util.Locale;
 
-/** A large chart for one stock, opened by clicking the small chart. Movable, resizable, with 1D/1W/1M/1Y tabs. */
+/** A large chart for one stock, opened by clicking the small chart. Movable, resizable and pinnable, with 1D/1W/1M/1Y tabs. */
 public class ChartWindow extends FloatingWindow {
 
     final String symbol;
@@ -19,6 +19,15 @@ public class ChartWindow extends FloatingWindow {
         super(x, y, w, h, 220, 150, true);
         this.symbol = symbol;
         this.range = range;
+    }
+
+    @Override
+    protected boolean canPin() {
+        return true;
+    }
+
+    int range() {
+        return range;
     }
 
     @Override

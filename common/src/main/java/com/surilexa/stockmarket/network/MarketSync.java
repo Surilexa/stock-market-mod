@@ -529,7 +529,7 @@ public final class MarketSync {
         Map<String, Quote> quotes = PriceService.getIfRunning().map(PriceService::snapshot).orElse(Map.of());
         for (com.surilexa.stockmarket.market.search.SymbolSearch.Group g :
                 com.surilexa.stockmarket.market.search.SymbolSearch.search(
-                        com.surilexa.stockmarket.market.search.SymbolDirectory.index(), query, 10)) {
+                        com.surilexa.stockmarket.market.search.SymbolDirectory.index(), query, Payloads.SearchResults.MAX_MATCHES)) {
             List<Payloads.SearchMatch> matches = new ArrayList<>();
             for (com.surilexa.stockmarket.market.search.SymbolSearch.Match m : g.matches()) {
                 Quote q = quotes.get(m.info().symbol());
@@ -539,6 +539,8 @@ public final class MarketSync {
             String asSymbol = StockConfig.normalizeSymbol(g.term());
             if (asSymbol != null && matches.stream().noneMatch(m -> m.symbol().equals(asSymbol) || m.exact()) && g.term().length() <= 5
                     && !g.term().contains(" ")) {
+                // It takes the place of the weakest match in a full list.
+                if (matches.size() >= Payloads.SearchResults.MAX_MATCHES) matches.remove(matches.size() - 1);
                 matches.add(new Payloads.SearchMatch(asSymbol, "Look up ticker " + asSymbol, 0, false));
             }
             groups.add(new Payloads.SearchGroup(g.term(), matches));

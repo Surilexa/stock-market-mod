@@ -28,7 +28,7 @@ public final class Pod {
     public enum State {
         /** Players can be invited and can join; the creator can still change the settings. */
         OPEN,
-        /** The season is on: members trade, nobody can join. */
+        /** The season is on: members trade, and players who are invited can still join. */
         RUNNING,
         /** The season is over and the standings are final. */
         ENDED
@@ -94,10 +94,14 @@ public final class Pod {
     public List<Prize> prizes = new ArrayList<>();
     /** The final standings, once it's over. */
     public List<Standing> results = new ArrayList<>();
-    /** Set up by a server admin for everyone on the server. Players can also join while it's on. */
+    /** Set up by a server admin for everyone on the server. */
     public boolean server;
     /** Whether a server-wide season was shown to players yet. Until then only admins see it. */
     public boolean announced;
+    /** When it was shown to players. */
+    public long announcedAt;
+    /** When each player last got a message that asks them to join a server-wide season. */
+    public Map<UUID, Long> askedAt = new HashMap<>();
     /** Players who turned a server-wide season down. They can change their mind, but aren't asked again. */
     public Set<UUID> declined = new LinkedHashSet<>();
     /** The number of the first season, for all seasons of one that repeats. */
@@ -125,10 +129,23 @@ public final class Pod {
         return season > 1 || settings.repeat().on() ? name() + " (season " + season + ")" : name();
     }
 
-    /** True if the player can join now. */
+    /** True if the player can join now, which they also can while the season is on. */
     public boolean canJoin(UUID player, long now) {
-        if (members.containsKey(player)) return false;
-        return server ? announced && !over(now) && members.size() < MAX_SERVER_MEMBERS : invited.containsKey(player) && now < inviteEnds(player);
+        if (members.containsKey(player) || over(now)) return false;
+        return server ? announced && members.size() < MAX_SERVER_MEMBERS : invited.containsKey(player) && now < inviteEnds(player);
+    }
+
+    /** Shows a server-wide season to players. */
+    void announce(long now) {
+        if (announced) return;
+        announced = true;
+        announcedAt = now;
+    }
+
+    /** True if a message to this player about the server-wide season wouldn't be one too many: they haven't answered, or been asked in the last day. */
+    boolean mayAsk(UUID player, long now) {
+        Long last = askedAt.get(player);
+        return isInvited(player, now) && (last == null || now - last >= INVITE_MS);
     }
 
     /** When the player's invitation runs out, or 0 without one. */
@@ -200,9 +217,7 @@ public final class Pod {
     void start(long now) {
         state = State.RUNNING;
         settings = settings.startingAt(now);
-        invited.clear();
-        invitedAt.clear();
-        announced = true;
+        announce(now);
         members.values().forEach(m -> open(m, now));
         planNext();
     }
@@ -246,6 +261,9 @@ public final class Pod {
         results = standings(quotes);
         state = State.ENDED;
         endedAt = now;
+        invited.clear();
+        invitedAt.clear();
+        askedAt.clear();
         members.values().forEach(m -> {
             m.account = null;
             m.worth = new WorthHistory();
@@ -288,6 +306,8 @@ public final class Pod {
         results.removeIf(r -> r == null || r.player() == null || r.name() == null || r.netWorth() == null || r.percent() == null);
         declined = declined == null ? new LinkedHashSet<>() : new LinkedHashSet<>(declined);
         declined.remove(null);
+        askedAt = askedAt == null ? new HashMap<>() : new HashMap<>(askedAt);
+        askedAt.entrySet().removeIf(e -> e.getKey() == null || e.getValue() == null);
         if (series == null || series.isEmpty()) series = id;
         season = Math.max(1, season);
         if (planStart <= 0 || planEnd <= planStart) {

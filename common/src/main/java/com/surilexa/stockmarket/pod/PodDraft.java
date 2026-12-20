@@ -56,6 +56,10 @@ public final class PodDraft {
     public boolean borrowFees;
     public boolean dayTradeLimit;
     public Repeat repeat;
+    /** For a server-wide season: whether new players are invited when they first join the server. */
+    public boolean inviteNew;
+    /** What the competition is about, for the Rules tab. */
+    public String description;
     /** Names of players to invite as soon as a new pod is made. */
     public final Set<String> invites = new LinkedHashSet<>();
     /** A season for everyone on the server, which only admins can make. */
@@ -76,6 +80,8 @@ public final class PodDraft {
         borrowFees = s.borrowFees();
         dayTradeLimit = s.dayTradeLimit();
         repeat = s.repeat();
+        inviteNew = s.inviteNew();
+        description = s.description();
     }
 
     /** A new pod with the usual rules that lasts a month, named after the player. */
@@ -92,13 +98,13 @@ public final class PodDraft {
     }
 
     /** Changes to the season after the one that's on. */
-    public static PodDraft later(String podId, PodSettings next) {
-        return new PodDraft(podId, next, false, true);
+    public static PodDraft later(String podId, PodSettings next, boolean server) {
+        return new PodDraft(podId, next, server, true);
     }
 
     /** Changes to a pod, starting from its settings now. */
-    public static PodDraft of(String podId, PodSettings settings) {
-        return new PodDraft(podId, settings, false, false);
+    public static PodDraft of(String podId, PodSettings settings, boolean server) {
+        return new PodDraft(podId, settings, server, false);
     }
 
     public boolean isNew() {
@@ -115,7 +121,7 @@ public final class PodDraft {
     public PodSettings settings() {
         BigDecimal dollars = Money.parse(cash);
         return new PodSettings(name, startsAt, endsAt, dollars == null ? BigDecimal.ZERO : dollars, hours, shortPercent(), borrowFees, dayTradeLimit,
-                repeat).tidy();
+                repeat, inviteNew, description).tidy();
     }
 
     /** What still has to be fixed, in words for the player, or null when it can be sent. */

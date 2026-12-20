@@ -24,6 +24,24 @@ public final class Payloads {
 
     private Payloads() {}
 
+    /**
+     * Writes a list, cut to {@code max} entries. Read it back with {@link #readList} and the same
+     * limit: an entry that's written but not read makes Minecraft disconnect the player.
+     */
+    private static <T> void writeList(FriendlyByteBuf buf, List<T> list, int max, java.util.function.Consumer<T> write) {
+        int n = Math.min(list.size(), max);
+        buf.writeVarInt(n);
+        for (int i = 0; i < n; i++) write.accept(list.get(i));
+    }
+
+    private static <T> List<T> readList(FriendlyByteBuf buf, int max, java.util.function.Supplier<T> read) {
+        int n = buf.readVarInt();
+        if (n < 0 || n > max) throw new IllegalArgumentException("Too many entries: " + n);
+        List<T> out = new ArrayList<>(n);
+        for (int i = 0; i < n; i++) out.add(read.get());
+        return out;
+    }
+
     private static <T extends CustomPacketPayload> CustomPacketPayload.Type<T> id(String path) {
         return new CustomPacketPayload.Type<>(Identifier.fromNamespaceAndPath(StockMarket.MOD_ID, path));
     }
@@ -253,6 +271,8 @@ public final class Payloads {
 
     /** Most season accounts in {@link Portfolio#accounts}. */
     private static final int MAX_ACCOUNTS = 50;
+    private static final int MAX_HOLDINGS = 1000;
+    private static final int MAX_HISTORY = 64;
 
     /**
      * The cash, positions and orders in the account the receiving player is using. Amounts are
@@ -288,12 +308,8 @@ public final class Payloads {
             String rate = buf.readUtf(32);
             int emeralds = buf.readVarInt();
             boolean fractional = buf.readBoolean();
-            int n = buf.readVarInt();
-            List<Holding> holdings = new ArrayList<>(Math.min(n, 256));
-            for (int i = 0; i < n && i < 256; i++) holdings.add(Holding.read(buf));
-            int h = buf.readVarInt();
-            List<Activity> history = new ArrayList<>(Math.min(h, 64));
-            for (int i = 0; i < h && i < 64; i++) history.add(Activity.read(buf));
+            List<Holding> holdings = readList(buf, MAX_HOLDINGS, () -> Holding.read(buf));
+            List<Activity> history = readList(buf, MAX_HISTORY, () -> Activity.read(buf));
             boolean limitOrders = buf.readBoolean();
             int maxHours = buf.readVarInt();
             int o = buf.readVarInt();
@@ -337,10 +353,8 @@ public final class Payloads {
             buf.writeUtf(dollarsPerEmerald, 32);
             buf.writeVarInt(emeraldsInInventory);
             buf.writeBoolean(fractional);
-            buf.writeVarInt(holdings.size());
-            holdings.forEach(h -> h.write(buf));
-            buf.writeVarInt(history.size());
-            history.forEach(a -> a.write(buf));
+            writeList(buf, holdings, MAX_HOLDINGS, h -> h.write(buf));
+            writeList(buf, history, MAX_HISTORY, a -> a.write(buf));
             buf.writeBoolean(limitOrders);
             buf.writeVarInt(maxOrderHours);
             int o = Math.min(orders.size(), 200);
@@ -442,37 +456,25 @@ public final class Payloads {
 
     /** Answer to a {@link SearchRequest}: one group per company typed, in order. */
     public record SearchResults(String query, List<SearchGroup> groups) implements CustomPacketPayload {
+        /** Most matches one search shows. */
+        public static final int MAX_MATCHES = 10;
+        private static final int MAX_GROUPS = 8;
         public static final Type<SearchResults> TYPE = id("search_results");
         public static final StreamCodec<FriendlyByteBuf, SearchResults> CODEC = CustomPacketPayload.codec(
                 (p, buf) -> {
                     buf.writeUtf(p.query, 128);
-                    buf.writeVarInt(p.groups.size());
-                    for (SearchGroup g : p.groups) {
+                    writeList(buf, p.groups, MAX_GROUPS, g -> {
                         buf.writeUtf(g.term(), 128);
-                        buf.writeVarInt(g.matches().size());
-                        for (SearchMatch m : g.matches()) {
+                        writeList(buf, g.matches(), MAX_MATCHES, m -> {
                             buf.writeUtf(m.symbol(), 16);
                             buf.writeUtf(m.name().length() > 96 ? m.name().substring(0, 96) : m.name(), 96);
                             buf.writeDouble(m.price());
                             buf.writeBoolean(m.exact());
-                        }
-                    }
+                        });
+                    });
                 },
-                buf -> {
-                    String query = buf.readUtf(128);
-                    int n = Math.min(buf.readVarInt(), 8);
-                    List<SearchGroup> groups = new ArrayList<>(n);
-                    for (int i = 0; i < n; i++) {
-                        String term = buf.readUtf(128);
-                        int m = Math.min(buf.readVarInt(), 10);
-                        List<SearchMatch> matches = new ArrayList<>(m);
-                        for (int j = 0; j < m; j++) {
-                            matches.add(new SearchMatch(buf.readUtf(16), buf.readUtf(96), buf.readDouble(), buf.readBoolean()));
-                        }
-                        groups.add(new SearchGroup(term, matches));
-                    }
-                    return new SearchResults(query, groups);
-                });
+                buf -> new SearchResults(buf.readUtf(128), readList(buf, MAX_GROUPS, () -> new SearchGroup(buf.readUtf(128),
+                        readList(buf, MAX_MATCHES, () -> new SearchMatch(buf.readUtf(16), buf.readUtf(96), buf.readDouble(), buf.readBoolean()))))));
 
         @Override
         public Type<SearchResults> type() {
@@ -617,6 +619,8 @@ public final class Payloads {
     /** Headlines (for {@code symbol}, or the market when empty) and today's movers. */
     public record NewsData(String symbol, List<Mover> gainers, List<Mover> losers, String moversNote, List<NewsItem> items,
                            String error) implements CustomPacketPayload {
+        private static final int MAX_ITEMS = 50;
+        private static final int MAX_MOVERS = 20;
         public static final Type<NewsData> TYPE = id("news_data");
         public static final StreamCodec<FriendlyByteBuf, NewsData> CODEC = CustomPacketPayload.codec(
                 (p, buf) -> {
@@ -624,15 +628,14 @@ public final class Payloads {
                     writeMovers(buf, p.gainers);
                     writeMovers(buf, p.losers);
                     buf.writeUtf(p.moversNote, 64);
-                    buf.writeVarInt(p.items.size());
-                    for (NewsItem i : p.items) {
+                    writeList(buf, p.items, MAX_ITEMS, i -> {
                         buf.writeUtf(i.headline(), 256);
                         buf.writeUtf(i.source(), 64);
                         buf.writeUtf(i.url(), 512);
                         buf.writeLong(i.time());
                         buf.writeUtf(i.related(), 64);
                         buf.writeUtf(i.summary(), 512);
-                    }
+                    });
                     buf.writeUtf(p.error.length() > 200 ? p.error.substring(0, 200) : p.error, 256);
                 },
                 buf -> {
@@ -640,30 +643,22 @@ public final class Payloads {
                     List<Mover> gainers = readMovers(buf);
                     List<Mover> losers = readMovers(buf);
                     String note = buf.readUtf(64);
-                    int n = Math.min(buf.readVarInt(), 50);
-                    List<NewsItem> items = new ArrayList<>(n);
-                    for (int i = 0; i < n; i++) {
-                        items.add(new NewsItem(buf.readUtf(256), buf.readUtf(64), buf.readUtf(512), buf.readLong(),
-                                buf.readUtf(64), buf.readUtf(512)));
-                    }
+                    List<NewsItem> items = readList(buf, MAX_ITEMS, () -> new NewsItem(buf.readUtf(256), buf.readUtf(64), buf.readUtf(512),
+                            buf.readLong(), buf.readUtf(64), buf.readUtf(512)));
                     return new NewsData(symbol, gainers, losers, note, items, buf.readUtf(256));
                 });
 
         private static void writeMovers(FriendlyByteBuf buf, List<Mover> movers) {
-            buf.writeVarInt(movers.size());
-            for (Mover m : movers) {
+            writeList(buf, movers, MAX_MOVERS, m -> {
                 buf.writeUtf(m.symbol(), 16);
                 buf.writeUtf(m.name().length() > 96 ? m.name().substring(0, 96) : m.name(), 96);
                 buf.writeDouble(m.price());
                 buf.writeDouble(m.changePercent());
-            }
+            });
         }
 
         private static List<Mover> readMovers(FriendlyByteBuf buf) {
-            int n = Math.min(buf.readVarInt(), 20);
-            List<Mover> out = new ArrayList<>(n);
-            for (int i = 0; i < n; i++) out.add(new Mover(buf.readUtf(16), buf.readUtf(96), buf.readDouble(), buf.readDouble()));
-            return out;
+            return readList(buf, MAX_MOVERS, () -> new Mover(buf.readUtf(16), buf.readUtf(96), buf.readDouble(), buf.readDouble()));
         }
 
         @Override

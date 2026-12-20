@@ -34,8 +34,8 @@ public final class StockClient {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null) return;
         if (payload.kind() == Payloads.OpenScreen.COMPUTER) {
-            // The Computer starts on its desktop, with the Stock Market and Leaderboard apps.
-            mc.gui.setScreen(new DesktopScreen(payload.pos().orElse(null)));
+            // The Computer starts on its desktop, with the windows that were pinned.
+            ComputerScreen.start(mc, payload.pos().orElse(null));
         } else {
             mc.gui.setScreen(new PhoneScreen());
         }
