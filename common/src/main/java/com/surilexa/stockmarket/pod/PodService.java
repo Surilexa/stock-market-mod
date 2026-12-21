@@ -54,23 +54,15 @@ import java.util.concurrent.TimeUnit;
  * starting and ending seasons on time. The rules themselves are in {@link Pods}. Server thread only.
  */
 public final class PodService {
-    /** The longest saved form of an item that can be a reward. A shulker box full of written books would be too much to send around. */
     private static final int MAX_ITEM_DATA = 16_000;
-    /** Most cash in one place's reward for a server-wide season. */
     private static final BigDecimal MAX_SERVER_CASH = new BigDecimal("1000000000");
-    /** A player gets at most one chat message about invitations from the same player in this time. */
     private static final long INVITE_AGAIN_MS = 60_000;
-    /** When someone last got a message about an invitation, by who sent it and who got it. */
     private static final Map<String, Long> invitedAt = new HashMap<>();
-    /** With more people in a pod than this, its creator sees who joins in the app instead of getting a message for each of them. */
     private static final int QUIET_ABOVE = 10;
-    /** A season's last prices may be this old. */
     private static final long SETTLE_PRICE_AGE_MS = 60_000;
     private static final int SETTLE_TIMEOUT_S = 20;
-    /** How long a finished season waits for the first price after a split that day. */
     private static final long SPLIT_WAIT_MS = 12 * 3_600_000L;
 
-    /** Seasons that are over and waiting for their last prices. */
     private static final Set<String> settling = new HashSet<>();
     private static int ticks;
 
@@ -90,22 +82,18 @@ public final class PodService {
         return player.level().getServer();
     }
 
-    /** True for server operators, who can set up server-wide seasons. */
     public static boolean isAdmin(ServerPlayer player) {
         return Commands.<CommandSourceStack>hasPermission(Commands.LEVEL_GAMEMASTERS).test(player.createCommandSourceStack());
     }
 
-    /** Who the player acts as: the server for an admin who changes a server-wide season, otherwise themself. */
     private static UUID actor(ServerPlayer player, Pod pod) {
         return pod.server && isAdmin(player) ? Pod.SERVER : player.getUUID();
     }
 
-    /** Tells a small pod's creator what one player did. In a big one that would flood their chat, and a server-wide season has no creator. */
     private static void tellOwner(ServerPlayer from, Pod pod, String message, boolean good) {
         if (!pod.server && pod.playing() + pod.invited.size() <= QUIET_ABOVE) Notices.tell(server(from), pod.owner, message, good);
     }
 
-    /** Saves the pods and shows the change to everyone it's about, plus {@code also}. */
     private static void changed(Pod pod, UUID... also) {
         AccountStore.get().markPodsChanged();
         if (pod.server) PodSync.queueEveryone();
@@ -115,14 +103,10 @@ public final class PodService {
         for (UUID id : also) PodSync.queue(id);
     }
 
-    // ---------------------------------------------------------------------------------- setting up
-
-    /** @param server make a season for everyone on the server, which only admins can */
     public static TradeResult create(ServerPlayer player, PodSettings settings, boolean server) {
         return create(player, settings, server, List.of());
     }
 
-    /** @param invites names of players to invite right away, which a server-wide season doesn't need */
     public static TradeResult create(ServerPlayer player, PodSettings settings, boolean server, List<String> invites) {
         if (server) {
             if (!isAdmin(player)) return TradeResult.fail("Only server admins can set up a server season");
@@ -166,7 +150,6 @@ public final class PodService {
         return TradeResult.ok("Saved the settings of " + pod.name());
     }
 
-    /** Changes how often the season comes back. */
     public static TradeResult repeat(ServerPlayer player, Pod pod, Repeat often) {
         String problem = pods().repeat(pod, actor(player, pod), often, System.currentTimeMillis());
         if (problem != null) return TradeResult.fail(problem);
@@ -176,7 +159,6 @@ public final class PodService {
                 + (pod.next == null ? "" : ". The next season starts " + MarketHours.describeNewYorkTime(pod.next.startsAt())));
     }
 
-    /** Changes whether a server-wide season invites players who are new on the server. */
     public static TradeResult inviteNew(ServerPlayer player, Pod pod, boolean on) {
         String problem = pods().inviteNew(pod, actor(player, pod), on, System.currentTimeMillis());
         if (problem != null) return TradeResult.fail(problem);
@@ -185,7 +167,6 @@ public final class PodService {
                 : "New players aren't invited to " + pod.name() + " any more. They can still join it in Competitions");
     }
 
-    /** Invites everyone on the server to a server-wide season. Players who are offline are asked when they join. */
     public static TradeResult announce(ServerPlayer player, Pod pod) {
         String problem = pods().announce(pod, actor(player, pod), System.currentTimeMillis());
         if (problem != null) return TradeResult.fail(problem);
@@ -195,7 +176,6 @@ public final class PodService {
                 + " who " + (asked == 1 ? "is" : "are") + " online") + ". Others are asked when they join the server");
     }
 
-    /** Sends one message to every player who is online and may be asked now, and returns how many that were. */
     private static int inviteEveryone(MinecraftServer server, Pod pod) {
         int asked = 0;
         long now = System.currentTimeMillis();
@@ -207,7 +187,6 @@ public final class PodService {
         return asked;
     }
 
-    /** The names of everyone who has played on this server, for the list of players to invite. */
     public static List<String> knownPlayers() {
         return AccountStore.get().all().values().stream().map(a -> a.name).filter(n -> n != null && !n.isBlank() && n.length() <= 32).distinct()
                 .sorted(String.CASE_INSENSITIVE_ORDER).limit(PodPayloads.PodPlayers.MAX).toList();
@@ -219,12 +198,10 @@ public final class PodService {
         return out;
     }
 
-    /** "Mon, Dec 21 at 9:30 AM to Fri, Jan 22 at 4:00 PM New York time". */
     private static String times(PodSettings s) {
         return MarketHours.describeNewYorkTime(s.startsAt()).replace(" New York time", "") + " to " + MarketHours.describeNewYorkTime(s.endsAt());
     }
 
-    /** Invites someone by name. They don't have to be online, but they must have played on this server. */
     public static TradeResult invite(ServerPlayer player, Pod pod, String name) {
         String typed = name.strip();
         ServerPlayer online = server(player).getPlayerList().getPlayer(typed);
@@ -242,19 +219,16 @@ public final class PodService {
         if (problem != null) return TradeResult.fail(problem);
         changed(pod);
         if (online == null) return TradeResult.ok("Invited " + exact + " for 1 day. They'll see it if they join the server before it runs out");
-        // Inviting someone over and over shows up in their app, but not in their chat every time.
         long now = System.currentTimeMillis();
         invitedAt.values().removeIf(at -> now - at >= INVITE_AGAIN_MS);
         if (invitedAt.putIfAbsent(player.getUUID() + " " + id, now) == null) sendInvite(online, pod);
         return TradeResult.ok("Invited " + exact + ". They have 1 day to answer");
     }
 
-    /** The chat message with Accept and Decline, and for a player's own pod also a short line on the screen. */
     private static void sendInvite(ServerPlayer player, Pod pod) {
         String invitation = pod.server ? "You're invited to " + pod.title() : pod.ownerName + " invited you to " + pod.title();
         String when = pod.state == Pod.State.RUNNING ? "that's on now, until " + MarketHours.describeNewYorkTime(pod.settings.endsAt())
                 : "from " + times(pod.settings);
-        // Everyone on the server gets the one about a server-wide season, so that's a short line with the rules in its tooltip.
         MutableComponent about = pod.server
                 ? Component.literal(", a season for the whole server ").withStyle(s -> s.withColor(ChatFormatting.GRAY)
                         .withHoverEvent(new HoverEvent.ShowText(Component.literal("A trading season " + when + ": " + pod.settings.describe()))))
@@ -263,13 +237,11 @@ public final class PodService {
         player.sendSystemMessage(Component.literal(invitation).withStyle(ChatFormatting.GOLD).append(about)
                 .append(button("Accept", "/stock pod accept " + pod.id, "Join " + pod.name(), ChatFormatting.GREEN)).append(" ")
                 .append(button("Decline", "/stock pod decline " + pod.id, "Turn it down", ChatFormatting.RED)));
-        // One from a player also shows on their screen. One that goes to the whole server stays in chat.
         if (!pod.server && Services.NETWORK.canSend(player, Payloads.TradeFeedback.TYPE)) {
             Services.NETWORK.sendToPlayer(player, new Payloads.TradeFeedback(true, invitation));
         }
     }
 
-    /** "24 hours", "50 minutes". */
     private static String left(long until) {
         long minutes = Math.max(1, (until - System.currentTimeMillis() + 59_999) / 60_000);
         long n = minutes > 90 ? (minutes + 30) / 60 : minutes;
@@ -314,7 +286,6 @@ public final class PodService {
         return TradeResult.ok("You left " + pod.name() + (running ? ". Your season account is closed" : ""));
     }
 
-    /** The creator takes back an invitation or removes a member, by name. */
     public static TradeResult remove(ServerPlayer player, Pod pod, String name) {
         UUID target = null;
         for (Map.Entry<UUID, String> e : pod.invited.entrySet()) if (e.getValue().equalsIgnoreCase(name)) target = e.getKey();
@@ -329,7 +300,6 @@ public final class PodService {
         return TradeResult.ok(member ? "Removed " + name + " from " + pod.name() : "Took back the invitation for " + name);
     }
 
-    /** Trades with a season account from now on, or with the main account when {@code pod} is null. */
     public static TradeResult use(ServerPlayer player, Pod pod) {
         String problem = pods().use(player.getUUID(), pod);
         if (problem != null) return TradeResult.fail(problem);
@@ -337,9 +307,6 @@ public final class PodService {
         return TradeResult.ok("You're using your " + (pod == null ? "main account" : pod.name() + " account") + " now");
     }
 
-    // ------------------------------------------------------------------------------------- rewards
-
-    /** Moves cash from the creator's main account into one place's reward. The server pays for a server-wide season's. */
     public static TradeResult addCash(ServerPlayer player, Pod pod, int place, String typed) {
         String problem = pods().prizeProblem(pod, actor(player, pod), place, false);
         if (problem != null) return TradeResult.fail(problem);
@@ -366,12 +333,6 @@ public final class PodService {
         return TradeResult.ok("Added " + Money.usd(dollars) + " to the reward for " + Pods.place(place + 1) + " place");
     }
 
-    /**
-     * Moves items from the creator's inventory into one place's reward. For a server-wide season they're
-     * copied instead, so an admin only needs one of everything.
-     *
-     * @param item the item the player saw in the slot, so a changed inventory can't give away something else
-     */
     public static TradeResult addItem(ServerPlayer player, Pod pod, int place, int slot, int count, String item) {
         String problem = pods().prizeProblem(pod, actor(player, pod), place, false);
         if (problem != null) return TradeResult.fail(problem);
@@ -399,7 +360,6 @@ public final class PodService {
         return TradeResult.ok("Added " + describe(gift) + " to the reward for " + Pods.place(place + 1) + " place");
     }
 
-    /** Gives one place's whole reward back to the creator, before the season starts. For a server-wide season it just clears it. */
     public static TradeResult takeBack(ServerPlayer player, Pod pod, int place) {
         String problem = pods().prizeProblem(pod, actor(player, pod), place, true);
         if (problem != null) return TradeResult.fail(problem);
@@ -426,14 +386,12 @@ public final class PodService {
                 Pods.place(place + 1) + " place in " + pod.title(), cash);
     }
 
-    /** Opens the inventory with the items that are waiting for the player. */
     public static void openRewards(ServerPlayer player) {
         HolderLookup.Provider registries = server(player).registryAccess();
         player.openMenu(new SimpleMenuProvider((id, inventory, p) -> new RewardsMenu(id, inventory, new RewardsBox(p.getUUID(), registries)),
                 Component.literal("Rewards")));
     }
 
-    /** {@link #openRewards}, or puts the items straight into the inventory of a player who doesn't have the mod. */
     public static TradeResult rewards(ServerPlayer player) {
         if (!Services.NETWORK.canSend(player, PodPayloads.PodsData.TYPE)) return claim(player);
         int waiting = pods().parcels(player.getUUID()).size();
@@ -442,10 +400,8 @@ public final class PodService {
                 : TradeResult.ok(waiting + (waiting == 1 ? " stack is" : " stacks are") + " waiting for you");
     }
 
-    /** Gives the player the items that are waiting for them, as many as fit in their inventory. */
     public static TradeResult claim(ServerPlayer player) {
         UUID id = player.getUUID();
-        // The Rewards inventory shows the same items, so it can't stay open while they're handed out.
         if (player.containerMenu instanceof RewardsMenu) player.closeContainer();
         int waiting = pods().parcels(id).size();
         if (waiting == 0) return TradeResult.fail("Nothing is waiting for you");
@@ -456,7 +412,6 @@ public final class PodService {
             Pods.Parcel parcel = pods().nextParcel(id);
             ItemStack stack = load(parcel.item(), registries);
             if (stack.isEmpty()) {
-                // From a mod that isn't installed right now: keep it, it may come back.
                 pods().mail(id, parcel);
                 broken++;
                 continue;
@@ -477,25 +432,19 @@ public final class PodService {
         return new TradeResult(left <= 0, "Picked up " + String.join(", ", got) + (more.isEmpty() ? "" : ". " + more));
     }
 
-    /** "3 Diamond", "Ana's Sword". */
     private static String describe(ItemStack stack) {
         return (stack.getCount() == 1 ? "" : stack.getCount() + " ") + stack.getHoverName().getString();
     }
 
-    /** An item in the form the game saves it in, or null if it can't be saved. */
     static JsonElement save(ItemStack stack, HolderLookup.Provider registries) {
         return ItemStack.CODEC.encodeStart(registries.createSerializationContext(JsonOps.INSTANCE), stack)
                 .resultOrPartial(e -> StockMarket.LOG.warn("Could not save an item for a pod: {}", e)).orElse(null);
     }
 
-    /** The item back from {@link #save}, or an empty stack when the game doesn't know it. */
     public static ItemStack load(JsonElement saved, HolderLookup.Provider registries) {
         return ItemStack.CODEC.parse(registries.createSerializationContext(JsonOps.INSTANCE), saved).result().orElse(ItemStack.EMPTY);
     }
 
-    // ----------------------------------------------------------------------------------- the season
-
-    /** Called every server tick; starts and ends seasons once a second. */
     public static void tick(MinecraftServer server) {
         if (++ticks % 20 != 0) return;
         long now = System.currentTimeMillis();
@@ -504,7 +453,6 @@ public final class PodService {
             changed(e.pod(), e.player());
             expired.computeIfAbsent(e.pod(), p -> new ArrayList<>()).add(e.name());
         }
-        // One message for all of them, however many there were.
         expired.forEach((pod, names) -> Notices.tell(server, pod.owner, names.size() == 1
                 ? names.get(0) + " didn't answer your invitation to " + pod.name() + " within a day, so it ran out"
                 : names.size() + " players didn't answer your invitation to " + pod.name() + " within a day, so those ran out", false));
@@ -528,15 +476,13 @@ public final class PodService {
         if (ticks % (20 * 3600) == 0 && pods().prune(now)) AccountStore.get().markPodsChanged();
     }
 
-    /** Starts the season at its planned time. */
     private static void start(MinecraftServer server, Pod pod, long now) {
         boolean quiet = pod.server && !pod.announced;
         pod.start(now);
         started(server, pod);
-        if (quiet) inviteEveryone(server, pod); // nobody could join yet
+        if (quiet) inviteEveryone(server, pod);
     }
 
-    /** The creator starts the season right away. */
     public static TradeResult start(ServerPlayer player, Pod pod) {
         boolean quiet = pod.server && !pod.announced;
         String problem = pods().startNow(pod, actor(player, pod), System.currentTimeMillis());
@@ -551,7 +497,7 @@ public final class PodService {
         String text = pod.title() + " has started! You have " + Money.usd(pod.settings.cash()) + " to trade until "
                 + MarketHours.describeNewYorkTime(pod.settings.endsAt());
         for (UUID id : pod.members.keySet()) {
-            AccountStore.get().markSeasonChanged(id); // their account list has a new one
+            AccountStore.get().markSeasonChanged(id);
             ServerPlayer player = server.getPlayerList().getPlayer(id);
             Notices.tell(server, id, text, true);
             if (player != null) {
@@ -562,7 +508,6 @@ public final class PodService {
         }
     }
 
-    /** Cancels the pod and returns its rewards. Ops can cancel any pod. */
     public static TradeResult cancel(ServerPlayer player, Pod pod, boolean admin) {
         String problem = pods().cancelProblem(pod, actor(player, pod), admin || pod.server && isAdmin(player));
         if (problem != null) return TradeResult.fail(problem);
@@ -570,7 +515,6 @@ public final class PodService {
         return TradeResult.ok("Cancelled " + pod.name() + rewards);
     }
 
-    /** Removes the pod and tells everyone in it, except {@code by}: their own answer ends with what this returns. */
     private static String cancelled(MinecraftServer server, Pod pod, String why, UUID by) {
         List<UUID> involved = new ArrayList<>(pod.members.keySet());
         involved.addAll(pod.invited.keySet());
@@ -586,7 +530,6 @@ public final class PodService {
         return by != null && pod.isOwner(by) ? rewards : "";
     }
 
-    /** Gets last prices for everything the members hold, then ends the season. Nobody can trade meanwhile. */
     private static void settle(MinecraftServer server, Pod pod, long now) {
         Optional<PriceService> service = PriceService.getIfRunning();
         if (service.isEmpty()) return;
@@ -597,7 +540,6 @@ public final class PodService {
             symbols.addAll(m.account.positions.keySet());
             symbols.addAll(m.account.shorts.keySet());
         }
-        // Shares are counted after the split already, so the last price has to be from after it too.
         boolean split = symbols.stream().anyMatch(s -> prices.getQuote(s)
                 .map(q -> prices.corporateActions().awaitingSplitPrice(s, q, now)).orElse(false));
         if (split && now < pod.settings.endsAt() + SPLIT_WAIT_MS) return;
@@ -609,7 +551,7 @@ public final class PodService {
     }
 
     private static void finish(MinecraftServer server, Pod pod) {
-        pod.invited.keySet().forEach(PodSync::queue); // their invitations end with the season
+        pod.invited.keySet().forEach(PodSync::queue);
         List<Pods.Payout> payouts = pods().finish(pod, Trader.quotes(), System.currentTimeMillis());
         changed(pod);
         for (Pods.Payout p : payouts) payCash(p.player(), p.cash(), pod, p.place(), p.returned());
@@ -643,7 +585,6 @@ public final class PodService {
         }
     }
 
-    /** "$52,000.00 (+4.00%)". */
     private static String score(Pod.Standing r) {
         return Money.usd(r.netWorth()) + " (" + Money.percent(r.percent().doubleValue()) + ")";
     }
@@ -661,7 +602,6 @@ public final class PodService {
         return out.toString();
     }
 
-    /** The top ten and the player's own place, in chat. */
     public static void sendStandings(ServerPlayer player, Pod pod) {
         player.sendSystemMessage(Component.literal("== " + pod.name() + " ==").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD));
         List<Pod.Standing> standings = pod.standings(Trader.quotes());
@@ -680,9 +620,6 @@ public final class PodService {
         }
     }
 
-    // ------------------------------------------------------------------------------------- joining
-
-    /** Tells a player who just joined the server about open invitations and rewards to pick up. Server-wide seasons only ask once. */
     public static void onJoin(ServerPlayer player) {
         UUID id = player.getUUID();
         if (pods().rename(id, player.getPlainTextName())) AccountStore.get().markPodsChanged();

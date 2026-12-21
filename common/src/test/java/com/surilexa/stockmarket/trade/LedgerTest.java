@@ -73,10 +73,10 @@ class LedgerTest {
         Account a = account("10000.00");
         StockConfig c = new StockConfig();
         Ledger.fillBuy(a, "MSFT", TradeAmount.parse("10"), d("100"), c);
-        Ledger.fillBuy(a, "MSFT", TradeAmount.parse("10"), d("200"), c); // avg 150
+        Ledger.fillBuy(a, "MSFT", TradeAmount.parse("10"), d("200"), c);
         var fill = Ledger.fillSell(a, "MSFT", TradeAmount.parse("5"), d("180"), c);
         assertTrue(fill.success(), fill.result().message());
-        assertEquals(0, a.realizedProfit.compareTo(d("150.00"))); // 5 * (180 - 150)
+        assertEquals(0, a.realizedProfit.compareTo(d("150.00")));
         assertEquals(0, a.positions.get("MSFT").costBasis.compareTo(d("2250.00")));
         var all = Ledger.fillSell(a, "MSFT", TradeAmount.parse("all"), d("150"), c);
         assertTrue(all.success());

@@ -7,9 +7,10 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 
 import java.util.Locale;
 
-/** A large chart for one stock, opened by clicking the small chart. Movable, resizable and pinnable, with 1D/1W/1M/1Y tabs. */
+/**
+ * A large chart for one stock, opened by clicking the small chart. Movable, resizable and pinnable, with 1D/1W/1M/1Y tabs.
+ */
 public class ChartWindow extends FloatingWindow {
-
     final String symbol;
     private int range;
     private int tabsX;
@@ -41,7 +42,6 @@ public class ChartWindow extends FloatingWindow {
         Payloads.QuoteEntry q = ClientMarketData.quote(symbol);
         ChartView.Series s = ChartView.series(symbol, range);
 
-        // Big price, then the change over the selected range.
         double price = q != null ? q.price() : s.drawable() ? s.last() : 0;
         g.pose().pushMatrix();
         g.pose().translate(cx, cy);
@@ -68,7 +68,6 @@ public class ChartWindow extends FloatingWindow {
         tabsY = cy;
         ChartView.drawTabs(g, font, tabsX, tabsY, range, mouseX, mouseY);
 
-        // Stats: today's numbers on 1D, the range's high and low otherwise.
         int sy = py + 13;
         if (range == 0 && q != null) {
             int col = Math.max(60, cw / 4);
@@ -84,7 +83,6 @@ public class ChartWindow extends FloatingWindow {
             stat(g, font, cx + col * 3, sy, "Last", s.last());
         }
 
-        // Key numbers about the company, when there's room for them and the chart.
         boolean room = ch >= 150;
         if (room) {
             Payloads.KeyStats k = ClientMarketData.stats(symbol);

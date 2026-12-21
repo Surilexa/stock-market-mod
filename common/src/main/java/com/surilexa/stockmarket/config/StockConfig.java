@@ -21,116 +21,64 @@ import java.util.Locale;
  * Only the server reads this file; API keys are never sent to clients.
  */
 public final class StockConfig {
-    /** Most symbols ops can list in {@link #tickers}. */
     public static final int MAX_TICKERS = 100;
-    /** Most symbols the server tracks at once: tickers, the built-in catalog, and stocks players own or look up. */
     public static final int MAX_TRACKED = 400;
-    /** The highest short limit. Much more, and an account would be bought out right after opening a short. */
     public static final int MAX_SHORT_PERCENT = 200;
 
-    /**
-     * Which defaults this file has been updated for. Files from before a default changed get the
-     * new value once, if they still had the old default. Don't edit it.
-     */
     public int configVersion = 0;
     private static final int CURRENT_VERSION = 2;
 
-    /** "finnhub" or "alpaca". The other provider, if it has keys, is used as a fallback. */
     public String primaryProvider = "finnhub";
 
-    /** Free key from https://finnhub.io/register */
     public String finnhubApiKey = "";
-    /** Stream live trades over Finnhub's websocket instead of only polling. */
     public boolean finnhubWebsocket = true;
 
-    /** Free paper-trading keys from https://alpaca.markets (used for market data only). */
     public String alpacaApiKeyId = "";
     public String alpacaApiSecretKey = "";
-    /** "iex" works with free accounts; "sip" needs a paid data plan. */
     public String alpacaFeed = "iex";
 
-    /** Stocks shown first on the board, in this order (max 100). */
     public List<String> tickers = new ArrayList<>(List.of(
             "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "NFLX", "AMD", "DIS",
             "SPY", "QQQ"));
-    /**
-     * Also track the built-in catalog of about 260 popular stocks and funds, grouped by sector, so
-     * players have plenty to browse. Turn off to track only {@link #tickers}.
-     */
     public boolean browseCatalog = true;
-    /** Let players quote and trade symbols that aren't in the list. They are added to the watch list while room remains. */
     public boolean allowUnlistedSymbols = true;
 
-    /** Seconds between full refreshes of every ticker over REST. Requests are spread out to respect free-tier rate limits. */
     public int pollIntervalSeconds = 60;
-    /** Seconds between price updates sent to clients. */
     public int clientSyncIntervalSeconds = 5;
 
-    /** Cash each player starts with, in virtual US dollars. */
     public BigDecimal startingBalance = new BigDecimal("10000");
-    /** Allow buying and selling fractions of a share. */
     public boolean allowFractionalShares = true;
-    /** Flat fee in dollars charged on every trade. */
     public BigDecimal commissionPerTrade = BigDecimal.ZERO;
-    /** If false, trading is blocked while the US market is closed (prices still show the last trade). */
     public boolean allowTradingWhenMarketClosed = false;
-    /** Refuse trades when the cached price is older than this many seconds while the market is open. */
     public int maxQuoteAgeSeconds = 300;
 
-    /** Let players place limit orders: buy at or below a price, or sell at or above one. */
     public boolean allowLimitOrders = true;
-    /** Most open limit orders one player can have. */
     public int maxOpenOrders = 20;
-    /** Longest a limit order can stay open, in hours. */
     public int maxOrderHours = 72;
-    /**
-     * Let players place stop-loss and trailing stop orders, which sell shares they own if the price
-     * falls. They count toward {@link #maxOpenOrders}.
-     */
     public boolean allowStopOrders = true;
-    /** Longest a stop can stay open, in days. 0 lets stops stay until the player cancels them. */
     public int maxStopDays = 0;
-    /** Widest trailing stop, in percent under the highest price. The tightest is 1%. */
     public int maxTrailPercent = 50;
 
-    /**
-     * Let players sell short: sell borrowed shares and buy them back later, hoping the price falls.
-     * This and the next two options are for main accounts; pods have settings of their own.
-     */
     public boolean allowShortSelling = true;
-    /** Most a player can be short when they sell short, in percent of their net worth (max 200). */
     public int maxShortPercent = 100;
-    /** Charge a small fee every night for borrowed shares: about 0.3% a year, or far more for hard-to-borrow stocks. */
     public boolean shortBorrowFees = true;
-    /** Let players create pods: private competitions with a season account, equal starting cash and an end date. */
     public boolean allowPods = true;
-    /** Most pods one player can have open or running at a time. */
     public int maxPodsPerPlayer = 3;
 
-    /** Pay real dividends on shares players hold, and adjust shares when a stock splits. Needs Alpaca keys. */
     public boolean dividendsAndSplits = true;
-    /** Let players set price alerts, which tell them when a stock reaches a price or moves a percent in a day. */
     public boolean allowPriceAlerts = true;
-    /** Most price alerts one player can have. */
     public int maxPriceAlerts = 20;
-    /** Let players set up recurring buys, like $100 of SPY every Monday. */
     public boolean allowRecurringBuys = true;
-    /** Most recurring buys one player can have. */
     public int maxRecurringBuys = 10;
 
     public EmeraldExchange emeraldExchange = new EmeraldExchange();
 
     public static final class EmeraldExchange {
         public boolean enabled = true;
-        /** Virtual dollars one emerald is worth. */
         public BigDecimal dollarsPerEmerald = new BigDecimal("50");
-        /** Allow turning emeralds into dollars. */
         public boolean allowDeposit = true;
-        /** Allow turning dollars into emeralds. */
         public boolean allowWithdraw = true;
     }
-
-    // ---------------------------------------------------------------------------------------------
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
     private static final String FILE_NAME = "stockmarket-server.json";
@@ -157,7 +105,6 @@ public final class StockConfig {
         }
         config.sanitize();
         config.migrate();
-        // Write back so new options appear in existing files.
         try {
             config.save(configDir);
         } catch (IOException e) {
@@ -167,12 +114,8 @@ public final class StockConfig {
         return config;
     }
 
-    /** Writes this config to {@code config/stockmarket-server.json}. */
     public void save(Path configDir) throws IOException {
-        Files.createDirectories(configDir);
-        try (Writer writer = Files.newBufferedWriter(configDir.resolve(FILE_NAME))) {
-            GSON.toJson(this, writer);
-        }
+        com.surilexa.stockmarket.SafeFiles.write(configDir.resolve(FILE_NAME), GSON.toJson(this));
     }
 
     private StockConfig sanitize() {
@@ -214,10 +157,8 @@ public final class StockConfig {
         return this;
     }
 
-    /** Moves files written by older versions to new defaults they hadn't changed. */
     private void migrate() {
         if (configVersion < 2 && emeraldExchange.dollarsPerEmerald.compareTo(new BigDecimal("100")) == 0) {
-            // Version 1 defaulted to $100 an emerald; the default is now $50.
             emeraldExchange.dollarsPerEmerald = new BigDecimal("50");
             StockMarket.LOG.info("Emerald exchange: 1 emerald is now worth $50, the new default (it was $100). "
                     + "Set emeraldExchange.dollarsPerEmerald in stockmarket-server.json to choose another rate.");
@@ -233,7 +174,6 @@ public final class StockConfig {
         return !alpacaApiKeyId.isBlank() && !alpacaApiSecretKey.isBlank();
     }
 
-    /** Uppercases and validates a ticker symbol. Returns null if it is not a plausible US symbol. */
     public static String normalizeSymbol(String raw) {
         if (raw == null) return null;
         String s = raw.trim().toUpperCase(Locale.ROOT);

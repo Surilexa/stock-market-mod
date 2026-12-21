@@ -38,13 +38,8 @@ final class InviteWindow extends FloatingWindow {
     private int listY;
     private int listW;
     private int visible = 1;
-    /** The names in the list now, best match first. */
     private List<String> shown = List.of();
 
-    /**
-     * @param status what to say behind a name, like "Invited", or "" for a player who can be invited
-     * @param click  called with the name that was clicked
-     */
     InviteWindow(Font font, Function<String, String> status, Consumer<String> click, int x, int y) {
         super(x, y, WIDTH, HEIGHT, WIDTH, 80, true);
         this.status = status;
@@ -61,7 +56,6 @@ final class InviteWindow extends FloatingWindow {
         return "Invite players";
     }
 
-    /** True while typing goes into the search box. */
     boolean typing() {
         return search.isFocused();
     }
@@ -72,12 +66,11 @@ final class InviteWindow extends FloatingWindow {
 
     boolean keyPressed(KeyEvent event) {
         if (event.isConfirmation()) {
-            // Enter invites the best match.
             if (!search.getValue().isBlank() && !shown.isEmpty()) click.accept(shown.get(0));
             return true;
         }
         search.keyPressed(event);
-        return true; // nothing else on the screen should react while typing here
+        return true;
     }
 
     boolean charTyped(CharacterEvent event) {
@@ -90,7 +83,6 @@ final class InviteWindow extends FloatingWindow {
         search.setY(cy);
         search.setWidth(cw);
         search.extractRenderState(g, mouseX, mouseY, 0);
-        // The box hides its own hint while it has the keyboard, which is most of the time here.
         if (search.getValue().isEmpty()) g.text(font, "Search for a player", cx + 8, cy + 4, Theme.DIM, false);
 
         Minecraft mc = Minecraft.getInstance();

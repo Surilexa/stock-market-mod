@@ -19,7 +19,6 @@ class StopOrdersTest {
         return new BigDecimal(s);
     }
 
-    /** An account owning {@code shares} AAPL bought for {@code cost} in total. */
     private static Account owner(String shares, String cost) {
         Account a = new Account();
         a.cash = d("1000.00");
@@ -60,12 +59,10 @@ class StopOrdersTest {
         Account a = owner("10", "1800.00");
         assertTrue(stop(a, "6", "165", "171.20").success());
         assertEquals(0, a.availableShares("AAPL").compareTo(d("4")));
-        // A market sell can only use the 4 free shares.
         var market = Ledger.fillSell(a, "AAPL", TradeAmount.parse("all"), d("171.20"), config);
         assertTrue(market.success(), market.result().message());
         assertEquals(0, market.shares().compareTo(d("4")));
         assertFalse(Ledger.fillSell(a, "AAPL", TradeAmount.parse("1"), d("171.20"), config).success());
-        // And no other order can hold them again.
         assertFalse(stop(a, "1", "160", "171.20").success());
         assertFalse(LimitOrders.place(a, "AAPL", false, TradeAmount.parse("1"), d("200"), NOW, NOW + DAY, config).success());
     }
@@ -106,7 +103,7 @@ class StopOrdersTest {
     void stopSellsWhatIsLeftIfSharesWereTakenAway() {
         Account a = owner("10", "1800.00");
         Account.Order o = stop(a, "10", "165", "171.20").order();
-        a.positions.get("AAPL").shares = d("4"); // an op took 6 shares away
+        a.positions.get("AAPL").shares = d("4");
         var fill = LimitOrders.fill(a, o, d("164"), config);
         assertTrue(fill.success(), fill.result().message());
         assertEquals(0, fill.shares().compareTo(d("4")));

@@ -18,7 +18,6 @@ class DayTradesTest {
     private static final BigDecimal LARGE = new BigDecimal("25000");
     private final Account account = new Account();
 
-    /** An hour after the open on a date. */
     private static long at(String date) {
         return MarketHours.openOn(date) + 3_600_000L;
     }
@@ -30,7 +29,7 @@ class DayTradesTest {
 
     @Test
     void theFourthInFiveBusinessDaysIsRefused() {
-        dayTrade("AAPL", "2026-12-14"); // a Monday
+        dayTrade("AAPL", "2026-12-14");
         dayTrade("NVDA", "2026-12-15");
         assertEquals(1, DayTrades.left(account, at("2026-12-16")));
         dayTrade("AAPL", "2026-12-16");
@@ -41,7 +40,6 @@ class DayTradesTest {
         assertNull(DayTrades.blocked(account, "TSLA", SMALL, OFF, at("2026-12-18")), "the rule can be off");
         assertNull(DayTrades.blocked(account, "AAPL", SMALL, ON, at("2026-12-18")), "bought on another day");
         assertNull(DayTrades.blocked(account, "TSLA", SMALL, ON, at("2026-12-21")), "held overnight");
-        // Friday, Thursday, Wednesday, Tuesday and Monday are five; the next Monday drops the first one.
         assertEquals(1, DayTrades.left(account, at("2026-12-21")));
         assertEquals(3, DayTrades.left(account, at("2026-12-23")));
     }

@@ -22,7 +22,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ShortsTest {
     private static final long DAY = 24 * 3_600_000L;
-    /** 11 AM New York time on a Thursday. */
     private static final long NOW = MarketHours.openOn("2026-12-17") + 90 * 60_000L;
     private static final TradingRules RULES = new TradingRules(TradingRules.Hours.REGULAR, 100, true, false);
     private final StockConfig config = new StockConfig();
@@ -58,7 +57,6 @@ class ShortsTest {
         return Valuation.of(a, quotes).netWorth();
     }
 
-    /** Net worth minus everything trading made: the money put in, which no trade can change. */
     private void putIn(String expected, Account a) {
         Valuation v = Valuation.of(a, quotes);
         same(expected, v.netWorth().subtract(a.realizedProfit.add(v.unrealized()).setScale(2, java.math.RoundingMode.HALF_UP)));
@@ -151,7 +149,6 @@ class ShortsTest {
         price("GME", 100);
         assertTrue(Shorts.open(a, "GME", TradeAmount.parse("36"), d("100"), quotes, RULES, 25, NOW, config).success());
         same("0", Shorts.chargeFees(a, "GME", d("100"), NOW + 3_600_000L));
-        // $3,600 at 25% a year over 360 days is $2.50 a night.
         same("2.50", Shorts.chargeFees(a, "GME", d("100"), NOW + DAY));
         same("0", Shorts.chargeFees(a, "GME", d("100"), NOW + DAY));
         same("7.50", Shorts.chargeFees(a, "GME", d("100"), NOW + 4 * DAY));
@@ -165,7 +162,7 @@ class ShortsTest {
     void partsOfACentAddUp() {
         Account a = account("1000.00");
         price("GME", 10);
-        assertTrue(open(a, "GME", "48").success()); // $480 at 0.3% is 0.4 cents a night
+        assertTrue(open(a, "GME", "48").success());
         same("0", Shorts.chargeFees(a, "GME", d("10"), NOW + DAY));
         same("0", Shorts.chargeFees(a, "GME", d("10"), NOW + 2 * DAY));
         same("0.01", Shorts.chargeFees(a, "GME", d("10"), NOW + 3 * DAY));
@@ -188,11 +185,11 @@ class ShortsTest {
         price("GME", 100);
         assertTrue(open(a, "GME", "10").success());
         assertEquals(Shorts.Health.SAFE, Shorts.health(Valuation.of(a, quotes)));
-        price("GME", 142); // worth $580 against $1,420 short: 40.8%
+        price("GME", 142);
         assertEquals(Shorts.Health.SAFE, Shorts.health(Valuation.of(a, quotes)));
-        price("GME", 144); // $560 against $1,440: 38.9%
+        price("GME", 144);
         assertEquals(Shorts.Health.WARN, Shorts.health(Valuation.of(a, quotes)));
-        price("GME", 154); // $460 against $1,540: 29.9%
+        price("GME", 154);
         assertEquals(Shorts.Health.CALL, Shorts.health(Valuation.of(a, quotes)));
         assertEquals(Shorts.Health.SAFE, Shorts.health(Valuation.of(account("0"), quotes)));
     }
@@ -246,7 +243,7 @@ class ShortsTest {
         price("KO", 50);
         assertTrue(Ledger.fillBuy(a, "KO", TradeAmount.parse("4"), d("50"), config).success());
         assertTrue(open(a, "GME", "10").success());
-        price("GME", 900); // a squeeze overnight: $8,000 lost on $1,000
+        price("GME", 900);
         assertTrue(worth(a).signum() < 0);
         Shorts.buyBack(a, quotes, NOW, config);
         assertTrue(a.shorts.isEmpty() && a.positions.isEmpty());

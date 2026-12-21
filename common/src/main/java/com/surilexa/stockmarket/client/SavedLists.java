@@ -25,7 +25,6 @@ public final class SavedLists {
     public static final int MAX_LISTS = 20;
     public static final int MAX_SYMBOLS = 50;
     public static final int MAX_NAME = 24;
-    /** The list the star buttons add to. */
     public static final String FAVORITES = "Favorites";
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final String FILE_NAME = "stockmarket-client.json";
@@ -50,12 +49,10 @@ public final class SavedLists {
         return null;
     }
 
-    /** True when no more filters can be made. Favorites doesn't count, since the star makes that one. */
     public static boolean full() {
         return all().stream().filter(l -> !l.name().equals(FAVORITES)).count() >= MAX_LISTS;
     }
 
-    /** Makes an empty filter called "New filter" (or "New filter 2", and so on). Returns its name, or null when there are too many. */
     public static String create() {
         if (full()) return null;
         String name = "New filter";
@@ -67,12 +64,10 @@ public final class SavedLists {
         return name;
     }
 
-    /** True if a filter other than {@code except} has this name, in capitals or not. */
     private static boolean taken(String name, String except) {
         return FAVORITES.equalsIgnoreCase(name) || all().stream().anyMatch(l -> !l.name().equals(except) && l.name().equalsIgnoreCase(name));
     }
 
-    /** Renames a filter. Returns why it can't have that name, or null when it worked. */
     public static String rename(String name, String to) {
         String clean = to.trim();
         if (name.equals(FAVORITES)) return "\u2605 Favorites keeps its name";
@@ -95,7 +90,6 @@ public final class SavedLists {
         return has(FAVORITES, symbol);
     }
 
-    /** Adds a stock to a filter, or takes it out if it's there. Favorites is made the first time. Returns a short message for the player. */
     public static Payloads.TradeFeedback toggle(String name, String symbol) {
         String up = symbol.toUpperCase(Locale.ROOT);
         boolean favorites = name.equals(FAVORITES);
@@ -149,10 +143,7 @@ public final class SavedLists {
         Saved saved = new Saved();
         saved.lists = new ArrayList<>(lists);
         try {
-            Files.createDirectories(file().getParent());
-            try (Writer writer = Files.newBufferedWriter(file())) {
-                GSON.toJson(saved, writer);
-            }
+            com.surilexa.stockmarket.SafeFiles.write(file(), GSON.toJson(saved));
         } catch (IOException e) {
             StockMarket.LOG.warn("Could not save stock lists", e);
         }

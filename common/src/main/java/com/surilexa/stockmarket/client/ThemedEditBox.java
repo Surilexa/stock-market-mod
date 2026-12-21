@@ -13,7 +13,6 @@ import net.minecraft.network.chat.Component;
 public class ThemedEditBox extends EditBox {
     private final Font font;
     private final boolean themed;
-    /** The gray text shown while the box is empty. Minecraft draws hints with a drop shadow, so a themed box draws its own. */
     private Component hint;
 
     public ThemedEditBox(Font font, int x, int y, int width, int height, Component message) {
@@ -33,10 +32,6 @@ public class ThemedEditBox extends EditBox {
         super.setHint(Component.empty());
     }
 
-    /**
-     * Minecraft only checks this to decide whether to draw its own box, so a themed box says no
-     * while still placing its text like a bordered one.
-     */
     @Override
     public boolean isBordered() {
         return !themed && super.isBordered();

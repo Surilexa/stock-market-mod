@@ -16,7 +16,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CorporateActionsTest {
     private static final long HOUR = 3_600_000L;
-    /** A Thursday. */
     private static final String EX = "2026-12-17";
     private static final long OPEN = MarketHours.openOn(EX);
     private final StockConfig config = new StockConfig();
@@ -51,7 +50,6 @@ class CorporateActionsTest {
         return CorporateActions.apply(a, List.of(actions), now, 0, s -> d("100"), config);
     }
 
-    /** Changes the holding the way a trade does: marks the shares first. */
     private static void trade(Account a, String shares, long when) {
         CorporateActions.mark(a, "AAPL", when);
         a.positions.computeIfAbsent("AAPL", k -> new Account.Position()).shares = d(shares);
@@ -95,7 +93,7 @@ class CorporateActionsTest {
     void tradesBeforeTheOpenCount() {
         Account a = owner("10", "1800.00");
         trade(a, "20", OPEN - 20 * HOUR);
-        trade(a, "30", OPEN - HOUR); // the same morning, before the open
+        trade(a, "30", OPEN - HOUR);
         apply(a, OPEN + HOUR, dividend("1"));
         same("1030.00", a.cash);
     }
@@ -137,13 +135,12 @@ class CorporateActionsTest {
     @Test
     void splitFoundLateLeavesSharesBoughtSinceAlone() {
         Account a = owner("10", "1800.00");
-        trade(a, "15", OPEN + HOUR); // 5 more, at the new price
+        trade(a, "15", OPEN + HOUR);
         long after = OPEN + HOUR;
         assertTrue(LimitOrders.place(a, "AAPL", false, TradeAmount.parse("5"), d("100"), after, after + HOUR, config).success());
         apply(a, OPEN + 30 * HOUR, split("2"));
         same("25", a.positions.get("AAPL").shares);
         assertEquals("5", a.orders.get(0).amount, "an order placed after the split is already in new shares");
-        // A dividend the next day counts shares with the split.
         trade(a, "30", OPEN + 25 * HOUR);
         apply(a, OPEN + 31 * HOUR, new CorporateAction("AAPL", CorporateAction.Kind.DIVIDEND, "2026-12-18", d("1"), false));
         same("1025.00", a.cash);

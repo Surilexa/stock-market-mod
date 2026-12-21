@@ -22,7 +22,6 @@ public abstract class FloatingWindow {
     protected final int minW;
     protected final int minH;
     protected final boolean resizable;
-    /** A pinned window stays on the screen while the player switches between apps, and opens with the Computer. */
     boolean pinned;
     private boolean closed;
     private boolean dragging;
@@ -44,17 +43,14 @@ public abstract class FloatingWindow {
 
     protected abstract String title();
 
-    /** Draws the inside of the window, below the title bar. */
     protected abstract void drawContent(GuiGraphicsExtractor g, Font font, int cx, int cy, int cw, int ch, int mouseX, int mouseY);
 
-    /** A click inside the content area. Return true if it did something. */
     protected boolean contentClicked(double mouseX, double mouseY) {
         return false;
     }
 
     protected void contentScrolled(double amount) {}
 
-    /** True for windows with a pin in the title bar. */
     protected boolean canPin() {
         return false;
     }
@@ -119,7 +115,6 @@ public abstract class FloatingWindow {
         if (resizable) drawGrip(g, x + w, y + h, overGrip(mouseX, mouseY) || resizing);
     }
 
-    /** The dots in a window's bottom right corner that say it can be resized there. */
     static void drawGrip(GuiGraphicsExtractor g, int right, int bottom, boolean hot) {
         int color = hot ? Theme.GRIP_HOT : Theme.GRIP;
         for (int i = 0; i < 3; i++) {
@@ -172,19 +167,15 @@ public abstract class FloatingWindow {
         return was;
     }
 
-    /** The windows open on one screen, last drawn on top. */
     public static final class Stack {
         private static long clock;
         private final List<FloatingWindow> windows = new ArrayList<>();
-        /** Counts up with every use of any stack, to tell which one was used last. */
         private long used;
 
-        /** True if a window here was opened or clicked after the last one in {@code other}. */
         boolean usedAfter(Stack other) {
             return used > other.used;
         }
 
-        /** Closes the window on top and returns it, or null when there's none. */
         FloatingWindow closeTop() {
             windows.removeIf(FloatingWindow::isClosed);
             if (windows.isEmpty()) return null;
@@ -217,7 +208,6 @@ public abstract class FloatingWindow {
             for (int i = 0; i < windows.size(); i++) {
                 FloatingWindow wnd = windows.get(i);
                 wnd.fitTo(screenW, screenH);
-                // Only the top window under the mouse gets hover effects.
                 boolean coveredAbove = false;
                 for (int j = i + 1; j < windows.size(); j++) if (windows.get(j).contains(mouseX, mouseY)) coveredAbove = true;
                 g.nextStratum();
@@ -230,7 +220,6 @@ public abstract class FloatingWindow {
                 FloatingWindow wnd = windows.get(i);
                 long before = clock;
                 if (wnd.mouseClicked(mx, my)) {
-                    // Unless the click opened another window, which goes over this one.
                     if (clock == before) bringToFront(wnd);
                     windows.removeIf(FloatingWindow::isClosed);
                     return true;

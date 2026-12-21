@@ -17,29 +17,19 @@ import java.util.Locale;
 /**
  * Recurring buys: "$100 of SPY every Monday". Pure math with no Minecraft or network access, so it
  * can be unit tested. {@link OrderService} makes the purchases.
- *
- * <p>A schedule is "daily" (every weekday), a day ("mon" to "fri"), or "month-N" (day N of the
- * month, 1 to 28). Buys happen a few minutes after the market opens. When the day is a holiday or a
- * weekend, or the server was off, the buy happens once at the next chance.
  */
 public final class RecurringBuys {
-    /** A few minutes after the open, when the first prices of the day are in. */
     private static final LocalTime RUN_AT = LocalTime.of(9, 35);
     private static final BigDecimal MAX_DOLLARS = new BigDecimal("1000000000");
 
     private RecurringBuys() {}
 
-    /** A new (or refused) recurring buy. */
     public record Added(TradeResult result, Account.RecurringBuy buy) {
         static Added fail(String message) {
             return new Added(TradeResult.fail(message), null);
         }
     }
 
-    /**
-     * Reads a schedule the way players type it: "daily", "monday", "every friday", "monthly",
-     * "monthly 15". Returns null when it isn't one.
-     */
     public static String parseSchedule(String typed) {
         String s = typed == null ? "" : typed.trim().toLowerCase(Locale.ROOT).replaceFirst("^every\\s+", "");
         if (s.equals("daily") || s.equals("day") || s.equals("weekday")) return "daily";
@@ -56,7 +46,6 @@ public final class RecurringBuys {
         return null;
     }
 
-    /** "every weekday", "every Monday" or "on day 15 of every month". */
     public static String describeSchedule(String schedule) {
         if (schedule.equals("daily")) return "every weekday";
         if (schedule.startsWith("month-")) return "on day " + schedule.substring(6) + " of every month";
@@ -70,7 +59,6 @@ public final class RecurringBuys {
         throw new IllegalArgumentException("Not a schedule: " + schedule);
     }
 
-    /** The first time after {@code after} that the schedule comes up, in epoch millis. */
     public static long nextRun(String schedule, long after) {
         ZonedDateTime from = Instant.ofEpochMilli(after).atZone(MarketHours.NEW_YORK);
         for (LocalDate date = from.toLocalDate(); ; date = date.plusDays(1)) {
@@ -105,15 +93,10 @@ public final class RecurringBuys {
                 + MarketHours.describeNewYorkDate(buy.nextAt)), buy);
     }
 
-    /** "$100.00 of SPY every Monday". */
     public static String describe(Account.RecurringBuy b) {
         return Money.usd(b.dollars) + " of " + b.symbol + " " + describeSchedule(b.schedule);
     }
 
-    /**
-     * Makes a due purchase at {@code price} and sets the next date. It buys the full amount or
-     * nothing: a skipped buy comes back as a failed fill that says why.
-     */
     public static Ledger.Fill run(Account account, Account.RecurringBuy buy, BigDecimal price, long now, StockConfig config) {
         buy.nextAt = nextRun(buy.schedule, now);
         BigDecimal need = buy.dollars.add(config.commissionPerTrade);

@@ -10,7 +10,6 @@ public final class StockMarket {
 
     private StockMarket() {}
 
-    /** Called once by each loader's entrypoint. */
     public static void init() {
         LOG.info("{} loading on {}", MOD_NAME, com.surilexa.stockmarket.platform.Services.PLATFORM.getPlatformName());
     }

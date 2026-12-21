@@ -44,17 +44,14 @@ public final class SymbolDirectory {
         return index;
     }
 
-    /** The company name for a ticker, if known. */
     public static Optional<String> name(String symbol) {
         return Optional.ofNullable(names.get(symbol));
     }
 
-    /** How many stocks came from the provider's list, 0 if it hasn't been downloaded. */
     public static int downloadedCount() {
         return downloaded;
     }
 
-    /** Loads the saved list from the world's data folder. Call before {@link #refreshIfStale}. */
     public static void load(Path dataDir) {
         Path file = dataDir.resolve(FILE_NAME);
         if (!Files.exists(file)) {
@@ -69,7 +66,6 @@ public final class SymbolDirectory {
         }
     }
 
-    /** Downloads the full list when the saved one is missing or old. Blocks; run off the server thread. */
     public static void refreshIfStale(Path dataDir, List<MarketDataProvider> providers) {
         Path file = dataDir.resolve(FILE_NAME);
         try {
@@ -78,7 +74,6 @@ public final class SymbolDirectory {
                 return;
             }
         } catch (IOException ignored) {
-            // download again
         }
         for (MarketDataProvider provider : providers) {
             if (!provider.isConfigured()) continue;
@@ -97,7 +92,7 @@ public final class SymbolDirectory {
 
     private static void use(List<SymbolInfo> fromProvider) {
         List<SymbolInfo> all = new ArrayList<>(SEED.size() + fromProvider.size());
-        all.addAll(SEED); // first, so nicknames and popularity win for these
+        all.addAll(SEED);
         all.addAll(fromProvider);
         index = new SymbolSearch.Index(all);
         names = namesOf(all);
@@ -119,12 +114,7 @@ public final class SymbolDirectory {
             array.add(pair);
         }
         try {
-            Files.createDirectories(file.getParent());
-            Path tmp = file.resolveSibling(FILE_NAME + ".tmp");
-            try (Writer writer = Files.newBufferedWriter(tmp, StandardCharsets.UTF_8)) {
-                GSON.toJson(array, writer);
-            }
-            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
+            com.surilexa.stockmarket.SafeFiles.write(file, GSON.toJson(array));
         } catch (IOException e) {
             StockMarket.LOG.warn("Could not save the stock list", e);
         }
@@ -141,7 +131,6 @@ public final class SymbolDirectory {
         return out;
     }
 
-    /** The built-in list: [symbol, name, nickname...] per company. */
     static List<SymbolInfo> loadSeed() {
         List<SymbolInfo> out = new ArrayList<>();
         try (InputStream in = SymbolDirectory.class.getResourceAsStream("symbol_seed.json")) {

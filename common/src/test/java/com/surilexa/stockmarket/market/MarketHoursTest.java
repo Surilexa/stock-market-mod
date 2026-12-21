@@ -26,7 +26,6 @@ class MarketHoursTest {
         assertEquals(newYork("2026-12-21T16:00"), MarketHours.nextClose(newYork("2026-12-18T16:00")));
     }
 
-    /** New York's clocks change on March 14, 2027, between these two. */
     @Test
     void closesStayAtFourThroughClockChanges() {
         assertEquals(newYork("2027-03-12T16:00"), MarketHours.lastClose(newYork("2027-03-15T10:00")));

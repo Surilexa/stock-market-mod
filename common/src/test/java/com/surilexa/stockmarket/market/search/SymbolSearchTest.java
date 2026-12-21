@@ -14,7 +14,6 @@ class SymbolSearchTest {
 
     private static SymbolSearch.Index buildIndex() {
         List<SymbolInfo> all = new ArrayList<>(SymbolDirectory.loadSeed());
-        // Lookalikes from the full US list, written the way Finnhub writes them.
         all.add(new SymbolInfo("APLE", "Apple Hospitality Reit Inc", null, false));
         all.add(new SymbolInfo("NVDL", "Graniteshares 2x Long Nvda Daily ETF", null, false));
         all.add(new SymbolInfo("BOH", "Bank Of Hawaii Corp", null, false));
@@ -64,7 +63,6 @@ class SymbolSearchTest {
         assertEquals("NVDA", top("nvidai"));
         assertEquals("NVDA", top("nvida"));
         assertEquals("AAPL", top("appel"));
-        // "aple" is also a real ticker, so it comes first, but Apple is still offered.
         assertTrue(SymbolSearch.best(INDEX, "aple", 5).stream().anyMatch(m -> m.info().symbol().equals("AAPL")));
         assertEquals("MSFT", top("microsfot"));
         assertEquals("GOOGL", top("gogle"));
@@ -84,7 +82,6 @@ class SymbolSearchTest {
         List<SymbolSearch.Group> groups = SymbolSearch.search(INDEX, "nvidia", 10);
         assertEquals(1, groups.size());
         assertEquals("NVDA", groups.get(0).matches().get(0).info().symbol());
-        // Several companies in one search are no longer split up.
         List<SymbolSearch.Group> several = SymbolSearch.search(INDEX, "nvidia apple google", 10);
         assertEquals(1, several.size());
         assertTrue(several.get(0).matches().isEmpty());

@@ -1,7 +1,10 @@
 package com.surilexa.stockmarket.client;
 
 import com.mojang.blaze3d.platform.Window;
+import com.surilexa.stockmarket.network.Payloads;
+import com.surilexa.stockmarket.platform.Services;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.core.BlockPos;
@@ -12,7 +15,8 @@ import java.util.List;
 
 /**
  * The Computer's Settings app: the theme (Windows XP, Dark or Light, each with a little preview)
- * and the window size, from full screen down to smaller sizes.
+ * and the window size, from full screen down to smaller sizes. Admins also get a Server setup page
+ * for the server's Finnhub and Alpaca keys.
  */
 public class SettingsScreen extends ComputerScreen {
     private static final int W = 300;
@@ -21,7 +25,13 @@ public class SettingsScreen extends ComputerScreen {
     private static final int CARD_H = 64;
     private static final int CARD_GAP = 8;
 
+    private static boolean serverPage;
+
     private ThemedButton sizeButton;
+    private EditBox finnhubBox;
+    private EditBox alpacaIdBox;
+    private EditBox alpacaSecretBox;
+    private int seenSetup = -1;
     private int left;
     private int top;
 
@@ -41,13 +51,86 @@ public class SettingsScreen extends ComputerScreen {
     }
 
     @Override
+    public void added() {
+        super.added();
+        Services.NETWORK.sendToServer(Payloads.SetupRequest.INSTANCE);
+    }
+
+    private static boolean admin() {
+        return ClientMarketData.setup() != null && ClientMarketData.setup().admin();
+    }
+
+    @Override
     protected void init() {
         layoutWindow(W, H, W, H);
         left = frameX + (frameW - W) / 2;
         top = frameY;
+        if (!admin()) serverPage = false;
+        int x = left + 10;
+        int fy = frameY + frameH - 16;
+        if (serverPage) {
+            finnhubBox = keyBox(x, top + 45, "Paste your Finnhub API key");
+            addRenderableWidget(ThemedButton.create(Component.literal("Save"), b -> sendKeys("finnhub", finnhubBox.getValue(), ""))
+                    .tooltip(Tooltip.create(Component.literal("Checks the key with Finnhub, then saves it. Save with an empty box to remove the key")))
+                    .bounds(x + 186, top + 45, 40, 14).build());
+            addRenderableWidget(ThemedButton.create(Component.literal("Get a key"), b -> openLink("https://finnhub.io/register"))
+                    .tooltip(Tooltip.create(Component.literal("Opens Finnhub's free sign-up page in your browser")))
+                    .bounds(x + 228, top + 45, 52, 14).build());
+            alpacaIdBox = keyBox(x, top + 93, "Paste your Alpaca key ID");
+            alpacaSecretBox = keyBox(x, top + 111, "Paste your Alpaca secret key");
+            addRenderableWidget(ThemedButton.create(Component.literal("Save"), b -> sendKeys("alpaca", alpacaIdBox.getValue(), alpacaSecretBox.getValue()))
+                    .tooltip(Tooltip.create(Component.literal("Checks the keys with Alpaca, then saves them. Save with both boxes empty to remove them")))
+                    .bounds(x + 186, top + 111, 40, 14).build());
+            addRenderableWidget(ThemedButton.create(Component.literal("Get keys"), b -> openLink("https://app.alpaca.markets/signup"))
+                    .tooltip(Tooltip.create(Component.literal("Opens Alpaca's free sign-up page. Use paper trading keys")))
+                    .bounds(x + 228, top + 111, 52, 14).build());
+            addRenderableWidget(ThemedButton.create(Component.literal("\u25C2 Computer"), b -> page(false))
+                    .bounds(x + W - 20 - 70, fy, 70, 13).build());
+            return;
+        }
         sizeButton = addRenderableWidget(ThemedButton.create(Component.literal(sizeText() + " \u25BE"), b -> toggleSizeMenu())
                 .tooltip(Tooltip.create(Component.literal("Pick how big the Computer's windows are")))
                 .bounds(left + 10, top + 132, 112, 14).build());
+        if (admin()) {
+            addRenderableWidget(ThemedButton.create(Component.literal("Server setup \u25B8"), b -> page(true))
+                    .tooltip(Tooltip.create(Component.literal("Only admins see this: the server's Finnhub and Alpaca keys")))
+                    .bounds(x + W - 20 - 84, fy, 84, 13).build());
+        }
+    }
+
+    private EditBox keyBox(int x, int y, String hint) {
+        EditBox box = addRenderableWidget(new ThemedEditBox(font, x, y, 182, 14, Component.literal(hint)));
+        box.setMaxLength(200);
+        box.setHint(Component.literal(hint));
+        return box;
+    }
+
+    private void page(boolean server) {
+        serverPage = server;
+        menu = null;
+        clearWidgets();
+        init();
+    }
+
+    private void sendKeys(String provider, String key, String secret) {
+        Services.NETWORK.sendToServer(new Payloads.SetupKeys(provider, key, secret));
+    }
+
+    private void openLink(String url) {
+        net.minecraft.client.gui.screens.ConfirmLinkScreen.confirmLinkNow(this, java.net.URI.create(url));
+    }
+
+    @Override
+    protected void live() {
+        if (seenSetup == ClientMarketData.setupVersion()) return;
+        seenSetup = ClientMarketData.setupVersion();
+        Payloads.SetupStatus s = ClientMarketData.setup();
+        if (s == null) return;
+        boolean done = s.ok() && (s.message().contains("works") || s.message().startsWith("Removed"));
+        if (done && serverPage) {
+            for (EditBox box : new EditBox[]{finnhubBox, alpacaIdBox, alpacaSecretBox}) if (box != null) box.setValue("");
+        }
+        if (!serverPage) page(false);
     }
 
     private String sizeText() {
@@ -72,12 +155,9 @@ public class SettingsScreen extends ComputerScreen {
         int current = sizes.indexOf(ComputerSettings.current(window));
         menu = new DropdownMenu(sizeButton, options, current, i -> {
             ComputerSettings.setSize(window, sizes.get(i));
-            // Lays this screen out again at the new size (the menu closes as the click ends).
             rescale();
         }, font, width, height);
     }
-
-    // -------------------------------------------------------------------------------- drawing
 
     private int cardX(int i) {
         return left + 10 + i * (CARD_W + CARD_GAP);
@@ -103,6 +183,12 @@ public class SettingsScreen extends ComputerScreen {
         drawWindow(g, mouseX, mouseY);
         int x = left + 10;
         int w = W - 20;
+        if (serverPage) {
+            drawServerPage(g, x, w);
+            super.extractRenderState(g, mouseX, mouseY, partial);
+            drawOnTop(g, realMouseX, realMouseY);
+            return;
+        }
 
         g.text(font, "Theme", x, top + 22, Theme.GOLD, Theme.SHADOW);
         g.text(font, font.plainSubstrByWidth("The Computer's colors. The Phone keeps its own look.", w), x, top + 33, Theme.DIM, false);
@@ -126,16 +212,33 @@ public class SettingsScreen extends ComputerScreen {
                 + "title bar keeps it on the screen beside other windows."), x, top + 152, w, Theme.DIM, false);
 
         int fy = frameY + frameH - 13;
-        g.fill(x, fy - 4, x + w, fy - 3, Theme.BORDER);
-        g.text(font, font.plainSubstrByWidth("Saved on this computer, for every world and server.", w), x, fy, Theme.DIM, false);
+        g.fill(x, fy - 6, x + w, fy - 5, Theme.BORDER);
+        g.text(font, font.plainSubstrByWidth("Saved for every world and server.", admin() ? w - 90 : w), x, fy, Theme.DIM, false);
 
         super.extractRenderState(g, mouseX, mouseY, partial);
         drawOnTop(g, realMouseX, realMouseY);
     }
 
-    /** One theme to pick: a little desktop in its colors, with its name under it. */
+    private void drawServerPage(GuiGraphicsExtractor g, int x, int w) {
+        Payloads.SetupStatus s = ClientMarketData.setup();
+        provider(g, x, w, top + 22, "Finnhub", s == null ? "" : s.finnhub(), "Prices, news and company numbers. Free key.");
+        provider(g, x, w, top + 70, "Alpaca", s == null ? "" : s.alpaca(), "Faster prices and full chart history. Free keys.");
+        if (s != null && !s.message().isEmpty()) {
+            g.textWithWordWrap(font, Component.literal(s.message()), x, top + 133, w, s.ok() ? Theme.GREEN : Theme.RED, false);
+        }
+        int fy = frameY + frameH - 13;
+        g.fill(x, fy - 6, x + w, fy - 5, Theme.BORDER);
+        g.text(font, font.plainSubstrByWidth("Keys stay on the server, never shown.", w - 76), x, fy, Theme.DIM, false);
+    }
+
+    private void provider(GuiGraphicsExtractor g, int x, int w, int y, String name, String state, String about) {
+        g.text(font, name, x, y, Theme.GOLD, Theme.SHADOW);
+        int color = state.equals("Working") ? Theme.GREEN : state.equals("Set") ? Theme.TEXT : state.equals("Not set") ? Theme.LABEL : Theme.RED;
+        g.text(font, state, x + w - font.width(state), y, color, false);
+        g.text(font, font.plainSubstrByWidth(about, w), x, y + 11, Theme.DIM, false);
+    }
+
     private void drawCard(GuiGraphicsExtractor g, Theme.Style style, int x, int y, boolean picked, boolean hover) {
-        // The theme in use gets a thick accent ring; the one under the mouse a lighter edge.
         if (picked) g.fill(x - 1, y - 1, x + CARD_W + 1, y + CARD_H + 1, Theme.ACCENT);
         g.fill(x, y, x + CARD_W, y + CARD_H, picked ? Theme.ACCENT : hover ? Theme.LABEL : Theme.BORDER);
         g.fill(x + 1, y + 1, x + CARD_W - 1, y + CARD_H - 1, Theme.BODY);
@@ -143,7 +246,6 @@ public class SettingsScreen extends ComputerScreen {
         String label = picked ? "\u2714 " + style.label : style.label;
         int labelColor = picked ? Theme.ACCENT : Theme.TEXT;
 
-        // The preview is drawn in the card's own colors, then the screen's colors come back.
         Theme.Style before = Theme.use(style);
         try {
             preview(g, x + 4, y + 4, CARD_W - 8, 44);
@@ -153,7 +255,6 @@ public class SettingsScreen extends ComputerScreen {
         g.text(font, label, x + (CARD_W - font.width(label)) / 2, y + 52, labelColor, false);
     }
 
-    /** A tiny desktop: sky, hills, a window with a chart, and the taskbar. */
     private void preview(GuiGraphicsExtractor g, int x, int y, int w, int h) {
         g.fillGradient(x, y, x + w, y + h, Theme.SKY_TOP, Theme.SKY_BOTTOM);
         if (Theme.STARS) {
@@ -175,7 +276,6 @@ public class SettingsScreen extends ComputerScreen {
             g.fill(x + i, near, x + Math.min(w, i + 4), near + 1, Theme.HILL_NEAR_TOP);
         }
 
-        // A window with a title bar and a rising line.
         int wx = x + 14;
         int wy = y + 5;
         int ww = w - 28;
@@ -197,7 +297,6 @@ public class SettingsScreen extends ComputerScreen {
             g.fill(cx + i, py, cx + i + 1, py + 1, Theme.GREEN);
         }
 
-        // The taskbar.
         int by = y + h - 5;
         g.fillGradient(x, by, x + w, y + h, Theme.BAR_TOP, Theme.BAR_BOTTOM);
         g.fillGradient(x, by, x + 12, y + h, Theme.START_TOP, Theme.START_BOTTOM);
@@ -205,12 +304,10 @@ public class SettingsScreen extends ComputerScreen {
         g.fillGradient(x + w - 14, by, x + w, y + h, Theme.TRAY_TOP, Theme.TRAY_BOTTOM);
     }
 
-    // ---------------------------------------------------------------------------------- input
-
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         if (frameClicked(event, doubleClick)) return true;
-        int card = cardAt(event.x(), event.y());
+        int card = serverPage ? -1 : cardAt(event.x(), event.y());
         if (card >= 0) {
             ComputerSettings.setTheme(Theme.Style.values()[card]);
             return true;

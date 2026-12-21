@@ -34,7 +34,6 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
     private static final int H = 250;
     private static final int ROW_H = 13;
     private static final int ORDER_H = 24;
-    /** How far (in GUI pixels) a press on a list must move before it scrolls instead of tapping. */
     private static final int DRAG_START = 3;
 
     private static final int BODY = 0xFF1A1D22;
@@ -61,16 +60,13 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
     private int top;
     private boolean searching;
     private Payloads.SearchResults results;
-    /** The open dropdown (Market/Limit or the order length); null when closed. */
     private DropdownMenu menu;
-    /** A press on a list: it taps the row when the button comes up, unless the mouse moved far enough to scroll. */
     private boolean pressedList;
     private boolean dragScrolling;
     private boolean draggingBar;
     private double pressY;
     private int pressScroll;
     private Runnable pressAction;
-    /** Height of the Browse page's content, for scrolling it. */
     private int browseContentH;
 
     private EditBox searchBox;
@@ -85,7 +81,6 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
     private Button buyButton;
     private Button sellButton;
     private Button stopAllButton;
-    /** What Buy and Sell do, as their labels say. Kept together, so a tap never does anything else. */
     private Payloads.Side buySide = Payloads.Side.BUY;
     private Payloads.Side sellSide = Payloads.Side.SELL;
     private EditBox amountBox;
@@ -95,7 +90,6 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
     private String shownDurationTip;
     private String shownPriceTip;
 
-    /** Clickable areas drawn this frame on the Browse and stock pages. */
     private record Hit(int x1, int y1, int x2, int y2, Runnable action) {
         boolean contains(double mx, double my) {
             return mx >= x1 && mx < x2 && my >= y1 && my < y2;
@@ -119,11 +113,9 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
         int inner = W - 24;
         filterButtons.clear();
 
-        // List page: what to browse, search, quick filters and the orders page.
         scopeButton = addRenderableWidget(Button.builder(Component.literal(""), b -> show(Page.BROWSE))
                 .tooltip(Tooltip.create(Component.literal("Browse by sector (Tech, Games, Funds...) or open one of your own filters")))
                 .bounds(x, top + 17, 74, 14).build());
-        // A present is drawn on it.
         rewardsButton = addRenderableWidget(Button.builder(Component.literal(""), b -> RewardsScreen.open())
                 .tooltip(Tooltip.create(Component.literal("Rewards: items you won in a season, to take out")))
                 .bounds(x + 76, top + 17, 14, 14).build());
@@ -153,8 +145,6 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
         backButton = addRenderableWidget(Button.builder(Component.literal("< ").append(Component.translatable("screen.stockmarket.back")),
                 b -> show(page == Page.STOCK ? backTo : Page.LIST)).bounds(x, top + 17, 50, 14).build());
 
-        // Stock page: Market, Limit or Stop-loss (a dropdown), dollars or shares, amount; for Limit
-        // and Stop-loss also the price and how long the order lasts (another dropdown).
         kindButton = addRenderableWidget(Button.builder(Component.literal(""), b -> toggleMenu(b, LimitTicket.kindOptions(true),
                         LimitTicket.kindIndex(true), this::setKind))
                 .tooltip(Tooltip.create(Component.literal(LimitTicket.kindsTip(true)))).bounds(x, top + 136, 50, 16).build());
@@ -177,7 +167,6 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
                 .bounds(x, top + 175, inner / 2 - 2, 18).build());
         sellButton = addRenderableWidget(Button.builder(Component.translatable("screen.stockmarket.sell"), b -> trade(sellSide))
                 .bounds(x + inner / 2 + 2, top + 175, inner / 2 - 2, 18).build());
-        // In Stop-loss mode Buy steps aside: Sell becomes Set stop, and Stop all protects every free share.
         stopAllButton = addRenderableWidget(Button.builder(Component.translatable("screen.stockmarket.stop_all"), b -> placeStop("all"))
                 .bounds(x + inner / 2 + 2, top + 175, inner / 2 - 2, 18).build());
 
@@ -224,7 +213,6 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
             ClientMarketData.onFeedback(new Payloads.TradeFeedback(false, "No stocks match \"" + r.query() + "\""));
             return;
         }
-        // An exact hit (its ticker, name or nickname) opens right away.
         if (matches.get(0).exact()) {
             page = Page.LIST;
             select(matches.get(0).symbol());
@@ -234,7 +222,6 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
         show(Page.RESULTS);
     }
 
-    /** Opens a dropdown under a button, or closes it when it's already open there. */
     private void toggleMenu(Button anchor, List<DropdownMenu.Option> options, int current, java.util.function.IntConsumer onPick) {
         if (menu != null && menu.isFor(anchor)) {
             menu = null;
@@ -246,13 +233,11 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
         }, font, width, height);
     }
 
-    /** Picks the order type from the dropdown. {@link #updateWidgets} fills in a starting price for it. */
     private void setKind(int index) {
         LimitTicket.pickKind(true, index);
         updateWidgets();
     }
 
-    /** Sets a stop-loss on {@code shares} ("all" or a number) of the stock. */
     private void placeStop(String shares) {
         String stop = LimitTicket.stopText(limitBox.getValue());
         if (selected == null || stop.isEmpty() || shares.isEmpty()) return;
@@ -261,7 +246,6 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
                 LimitTicket.stopHours(), Payloads.KIND_STOP));
     }
 
-    /** Trades now, places a limit order in Limit mode, or sets a stop in Stop-loss mode. */
     private void trade(Payloads.Side side) {
         String amount = amountBox.getValue().trim();
         if (selected == null || amount.isEmpty()) return;
@@ -286,7 +270,6 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
         sendWatch();
     }
 
-    /** Tells the server what's on screen so it refreshes those prices first (see StockScreen#sendWatch). */
     private void sendWatch() {
         java.util.LinkedHashSet<String> want = new java.util.LinkedHashSet<>();
         if (page == Page.STOCK && selected != null) want.add(selected);
@@ -325,10 +308,8 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
         LimitTicket.Kind kind = LimitTicket.current(true);
         boolean stop = LimitTicket.isStop(kind);
         boolean limit = kind == LimitTicket.Kind.LIMIT;
-        // Stops always sell a number of shares.
         boolean dollars = ClientMarketData.dollarMode && !stop;
         Payloads.QuoteEntry quote = selected == null ? null : ClientMarketData.quote(selected);
-        // A starting value once per stock and order type: the price for a limit, 5% under it for a stop.
         String fillKey = selected + "|" + kind;
         if (stock && (limit || stop) && quote != null && !fillKey.equals(limitFilledFor) && !limitBox.isFocused()) {
             limitBox.setValue(LimitTicket.startingValue(kind, quote));
@@ -357,11 +338,9 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
         amountBox.setX(modeButton.getX() + 42);
         amountBox.setWidth(x + W - 24 - amountBox.getX());
         modeButton.visible = amountBox.visible = sellButton.visible = stock;
-        // Stop-loss mode: Set stop on the left, Stop all on the right, no Buy.
         buyButton.visible = stock && !stop;
         stopAllButton.visible = stock && stop;
         sellButton.setX(stop ? x : x + inner / 2 + 2);
-        // Trading now, a stock the player doesn't own can be sold short, and one they're short can be bought back.
         MarketView.Stake stake = selected == null ? null : MarketView.stake(selected);
         boolean now = kind == LimitTicket.Kind.MARKET;
         boolean owed = now && stake != null && stake.owed();
@@ -380,7 +359,6 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
         boolean hasLimit = stop ? LimitTicket.stopProblem(kind, limitBox.getValue(), quote) == null
                 : !limit || !LimitTicket.limitText(limitBox.getValue()).isEmpty();
         boolean owns = stake != null && !stake.owed();
-        // A stop needs shares that no other order holds yet.
         String blocked = stop ? LimitTicket.stopBlocked(selected) : null;
         buyButton.active = canTrade && hasAmount && hasLimit && (owed ? canShort : stake == null || owns);
         sellButton.active = canTrade && hasAmount && hasLimit && (owns || owed || offerShort) && blocked == null;
@@ -397,7 +375,6 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
         }
     }
 
-    /** The tooltip on the right button (and Stop all), so it's only rebuilt when it changes. */
     private String shownStopTip;
 
     private int listTop() {
@@ -408,17 +385,12 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
         return (top + H - 30 - listTop()) / ROW_H;
     }
 
-    // --------------------------------------------------------------------------------- render
-
     @Override
     public void extractRenderState(GuiGraphicsExtractor g, int realMouseX, int realMouseY, float partial) {
-        // The Phone keeps its own look; the Computer's theme only changes the Computer.
         Theme.use(Theme.Style.XP);
-        // Nothing reacts to the mouse under an open dropdown or while a list is being dragged.
         boolean covered = menu != null || dragScrolling;
         int mouseX = covered ? -1000 : realMouseX;
         int mouseY = covered ? -1000 : realMouseY;
-        // Phone body and screen
         g.fill(left - 2, top - 2, left + W + 2, top + H + 2, EDGE);
         g.fill(left, top, left + W, top + H, BODY);
         g.fill(left + 6, top + 6, left + W - 6, top + H - 6, SCREEN);
@@ -442,17 +414,14 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
         } else if (!fb.isEmpty()) {
             boolean over = mouseX >= left + 10 && mouseX < left + W - 10 && mouseY >= fy - 3 && mouseY < fy + 10;
             g.text(font, ellipsize(fb, W - 24), left + 12, fy, ClientMarketData.feedbackSuccess() ? GREEN : RED);
-            // Long replies (like a placed order) are cut; hover to read all of it.
             if (over && font.width(fb) > W - 24) g.setTooltipForNextFrame(font.split(Component.literal(fb), 200), mouseX, mouseY);
         } else if (page == Page.LIST && view.filter == MarketView.Filter.MINE) {
-            // Your whole portfolio's gain, not just one stock's.
             MarketView.Totals t = MarketView.totals();
             drawFooter(g, "Total gain " + Money.signedUsd(t.gain()) + " (" + Money.percent(t.gainPercent()) + ")", t.gain().signum() >= 0 ? GREEN : RED,
                     fy, mouseX, mouseY);
         } else if (page == Page.ORDERS && LimitTicket.heldCash().signum() > 0) {
             drawFooter(g, "Held for orders " + Money.usd(LimitTicket.heldCash()), GRAY, fy, mouseX, mouseY);
         } else if (LimitTicket.heldCash().signum() > 0) {
-            // Cash held for limit buys can't be spent, so show what's free.
             drawFooter(g, "Free cash " + Money.usd(LimitTicket.freeCash()), GRAY, fy, mouseX, mouseY);
         } else {
             drawFooter(g, "Cash " + Money.usd(ClientMarketData.cash()), GRAY, fy, mouseX, mouseY);
@@ -466,7 +435,6 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
         if (menu != null) menu.draw(g, font, realMouseX, realMouseY);
     }
 
-    /** The line at the bottom. Players with a season also see which account it's about, and can tap that to switch. */
     private void drawFooter(GuiGraphicsExtractor g, String text, int color, int y, int mouseX, int mouseY) {
         int x = left + 12;
         int w = W - 24;
@@ -486,7 +454,6 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
 
     private void drawStatus(GuiGraphicsExtractor g) {
         Payloads.MarketSnapshot snap = ClientMarketData.snapshot();
-        // Only season accounts with extended hours can trade before the open and after the close.
         boolean extended = snap != null && snap.extendedHours() && ClientMarketData.rules().hours() == TradingRules.Hours.EXTENDED;
         String status = snap == null ? Component.translatable("screen.stockmarket.waiting").getString()
                 : snap.marketOpen() ? "OPEN" : extended ? Component.translatable(snap.session().startsWith("pre") ? "screen.stockmarket.pre_market"
@@ -505,7 +472,6 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
         int w = W - 24;
         boolean mine = view.filter == MarketView.Filter.MINE;
         if (mine) {
-            // Today's change across everything the player owns.
             MarketView.Totals t = MarketView.totals();
             String today = "Today " + Money.signedUsd(t.today());
             g.text(font, font.plainSubstrByWidth(today, w - 94), left + W - 12 - Math.min(font.width(today), w - 94), top + 20,
@@ -542,8 +508,6 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
             if (hover) g.fill(x - 2, ry, x + w + 2, ry + ROW_H, HOVER);
             MarketView.Stake h = MarketView.stake(q.symbol());
             if (mine && h != null) {
-                // How many shares, and how much the player has made or lost on them. Shares they owe
-                // after selling short show as a negative number.
                 int color = h.gain().signum() >= 0 ? GREEN : RED;
                 BigDecimal pct = BigDecimal.valueOf(h.gainPercent()).setScale(1, RoundingMode.HALF_UP);
                 g.text(font, q.symbol(), x, ry + 3, AQUA);
@@ -562,7 +526,6 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
                     g.text(font, "\u2605", mark, ry + 3, GOLD, false);
                     mark += 9;
                 }
-                // A shield marks a stock with a stop-loss.
                 if (h != null && LimitTicket.protectedStock(q.symbol())) StockScreen.drawShield(g, mark, ry + 4, GOLD);
                 right(g, Money.usd(q.price()), x + 100, ry + 3, WHITE);
                 double pct = q.changePercent();
@@ -579,7 +542,6 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
         int w = W - 24;
         Payloads.QuoteEntry q = ClientMarketData.quote(selected);
         g.text(font, selected, x, top + 38, AQUA);
-        // The star adds the stock to the player's Favorites list.
         int sx = x + font.width(selected) + 3;
         boolean favorite = SavedLists.isFavorite(selected);
         boolean overStar = mouseX >= sx - 2 && mouseX < sx + 11 && mouseY >= top + 35 && mouseY < top + 48;
@@ -608,7 +570,7 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
             g.text(font, (owns ? "You own " : "You're short ") + Money.shares(h.shares()) + (h.shares().compareTo(BigDecimal.ONE) == 0 ? " share" : " shares"),
                     x, top + 78, WHITE);
             String costLine = (owns ? "Paid " : "Sold for ") + Money.usd(h.basis()) + (owns ? ", worth " : ", owe ") + Money.usd(h.value());
-            if (font.width(costLine) > w) costLine = costLine.replaceAll("\\.\\d\\d(?=, |$)", ""); // without cents
+            if (font.width(costLine) > w) costLine = costLine.replaceAll("\\.\\d\\d(?=, |$)", "");
             g.text(font, font.plainSubstrByWidth(costLine, w), x, top + 89, GRAY);
             g.text(font, "Your gain " + Money.signedUsd(h.gain()) + " (" + Money.percent(h.gainPercent()) + ")",
                     x, top + 100, h.gain().signum() >= 0 ? GREEN : RED);
@@ -616,7 +578,6 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
             g.text(font, Component.translatable("screen.stockmarket.not_owned"), x, top + 78, GRAY);
         }
 
-        // This stock's open orders, with an X to cancel.
         List<Payloads.OrderEntry> open = LimitTicket.ordersFor(selected);
         for (int i = 0; i < open.size() && i < 2; i++) {
             Payloads.OrderEntry o = open.get(i);
@@ -631,7 +592,6 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
                 String type = LimitTicket.typeLabel(o) + " ";
                 String amount = LimitTicket.amount(o);
                 String price = LimitTicket.limit(o);
-                // A stop always sells shares, so "sh" can go when the row is tight.
                 String left = o.isStop()
                         ? fitting(room, type + amount + " at " + price, type + amount + " " + price,
                                 type + amount.replace(" sh", "") + " " + price)
@@ -653,7 +613,6 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
 
         Payloads.MarketSnapshot snap = ClientMarketData.snapshot();
         LimitTicket.Kind kind = LimitTicket.current(true);
-        // What Buy and Sell will do (when there's room under the orders).
         boolean closed = snap != null && !ClientMarketData.tradingAllowed();
         if (open.size() < 2 && (kind != LimitTicket.Kind.MARKET || !closed)) {
             String what = LimitTicket.isStop(kind) ? "Sells if it falls to your stop:"
@@ -679,8 +638,6 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
             if (!estimate.isEmpty()) g.text(font, font.plainSubstrByWidth(estimate, w), x, top + 159, GRAY);
         }
     }
-
-    // ----------------------------------------------------------------------- results and lists
 
     private List<Payloads.SearchMatch> resultLines() {
         return results == null ? List.of() : SearchWindow.matches(results);
@@ -715,7 +672,6 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
         }
     }
 
-    /** All stocks, the sectors in two columns, then the player's own filters. Scrolls by pixels. */
     private void drawBrowse(GuiGraphicsExtractor g, int mouseX, int mouseY) {
         drawTitle(g, "Browse");
         int x = left + 12;
@@ -783,7 +739,6 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
         }
     }
 
-    /** Open orders and stops, two lines each: type, stock and price; amount and time left, with an X to cancel. */
     private void drawOrders(GuiGraphicsExtractor g, int mouseX, int mouseY) {
         List<Payloads.OrderEntry> orders = LimitTicket.orders();
         drawTitle(g, orders.isEmpty() ? "Orders" : "Orders (" + orders.size() + ")");
@@ -824,8 +779,6 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
         }
     }
 
-    // -------------------------------------------------------------------------------- helpers
-
     private void right(GuiGraphicsExtractor g, String text, int rightX, int y, int color) {
         g.text(font, text, rightX - font.width(text), y, color);
     }
@@ -835,12 +788,6 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
         return view.sort == column ? AQUA : GRAY;
     }
 
-    // ---------------------------------------------------------------------------------- input
-
-    /**
-     * One list on screen: {@code rows} visible steps of {@code unit} pixels each, out of {@code total}.
-     * The stock list and results scroll by rows, orders by order, and Browse by pixels.
-     */
     private record ListArea(int x, int y, int w, int rows, int unit, int total) {
         boolean contains(double mx, double my) {
             return mx >= x && mx < x + w && my >= y && my < y + rows * unit;
@@ -877,7 +824,6 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
         }
     }
 
-    /** The list on the current page, or null on the stock page. */
     private ListArea listArea() {
         int x = left + 12 - 2;
         int w = W - 24 + 4;
@@ -899,7 +845,6 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
         g.fill(bx, ty, bx + 2, ty + area.thumbH(), hot ? 0xFF9AAABE : 0xFF5A6878);
     }
 
-    /** What a tap on this spot does right now (open a stock, sort, cancel an order...), or null. */
     private Runnable clickAction(double mx, double my) {
         for (Hit hit : List.copyOf(hits)) {
             if (hit.contains(mx, my)) return hit.action();
@@ -939,14 +884,11 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         double mx = event.x();
         double my = event.y();
-        // An open dropdown takes the click: a choice picks it, anywhere else just closes it.
         if (menu != null) {
             if (menu.clicked(mx, my)) menu = null;
             return true;
         }
         if (super.mouseClicked(event, doubleClick)) return true;
-        // Lists: grab the scroll bar, or press a row. The row is tapped when the button comes up,
-        // unless the mouse moved enough to drag the list instead.
         ListArea area = listArea();
         if (area != null && event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             if (area.overBar(mx, my)) {
@@ -1063,13 +1005,11 @@ public class PhoneScreen extends Screen implements ClientMarketData.SearchResult
         return false;
     }
 
-    /** Cuts text to fit a width, ending in "..." when something was cut. */
     private String ellipsize(String text, int width) {
         if (font.width(text) <= width) return text;
         return font.plainSubstrByWidth(text, width - font.width("...")).stripTrailing() + "...";
     }
 
-    /** The first of {@code options} that fits in {@code width}, or the last one cut short. */
     private String fitting(int width, String... options) {
         for (String option : options) if (font.width(option) <= width) return option;
         return ellipsize(options[options.length - 1], width);

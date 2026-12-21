@@ -37,7 +37,6 @@ final class DesktopIcons {
 
     private DesktopIcons() {}
 
-    /** Icons go down the left side in columns. */
     private static int perColumn(int height) {
         return Math.max(1, (height - ComputerDesktop.TASKBAR_H - 8) / CELL_H);
     }
@@ -50,7 +49,6 @@ final class DesktopIcons {
         return 6 + (i % perColumn(height)) * CELL_H;
     }
 
-    /** Where the icons end on the right, so windows can open beside them. */
     static int right(int height) {
         return iconX(ICONS.size() - 1, height) + CELL_W;
     }
@@ -64,7 +62,6 @@ final class DesktopIcons {
         return -1;
     }
 
-    /** Opens the icon at this spot. False when there's none. */
     static boolean clicked(ComputerScreen screen, double mx, double my) {
         int icon = at(mx, my, screen.height);
         if (icon < 0) return false;
@@ -74,7 +71,7 @@ final class DesktopIcons {
 
     static void draw(GuiGraphicsExtractor g, Font font, int width, int height, int mouseX, int mouseY) {
         int hover = at(mouseX, mouseY, height);
-        ClientMarketData.livePods(); // keeps the number of new invitations up to date
+        ClientMarketData.livePods();
         for (int i = 0; i < ICONS.size(); i++) {
             Icon icon = ICONS.get(i);
             int x = iconX(i, height);
@@ -96,7 +93,6 @@ final class DesktopIcons {
         if (hover >= 0) g.setTooltipForNextFrame(font, Component.literal(ICONS.get(hover).tip()), mouseX, mouseY);
     }
 
-    /** A card in the top right corner: who's signed in, their net worth and today's change. */
     private static void drawWelcome(GuiGraphicsExtractor g, Font font, int width) {
         Minecraft mc = Minecraft.getInstance();
         int w = 150;
@@ -114,7 +110,6 @@ final class DesktopIcons {
             return;
         }
         if (season) {
-            // The numbers below are the season account's, not the main one's.
             g.text(font, font.plainSubstrByWidth("In " + AccountMenu.label(), w - 10), x + 6, y + 18, Theme.GOLD, false);
             y += 13;
         }
@@ -127,11 +122,9 @@ final class DesktopIcons {
         g.text(font, today, x + w - 6 - font.width(today), y + 32, t.today().signum() >= 0 ? Theme.GREEN : Theme.RED, false);
     }
 
-    /** 24 by 24 pictures drawn with plain rectangles. */
     private static void drawIcon(GuiGraphicsExtractor g, Font font, int kind, int x, int y) {
         switch (kind) {
             case 0 -> {
-                // A monitor with a price chart.
                 g.fill(x, y, x + 24, y + 18, 0xFFDDE4EE);
                 g.fill(x + 2, y + 2, x + 22, y + 16, 0xFF0F1A26);
                 int[] ys = {12, 11, 12, 9, 10, 7, 8, 5, 6, 4};
@@ -143,7 +136,6 @@ final class DesktopIcons {
                 g.fill(x + 5, y + 21, x + 19, y + 23, 0xFFDDE4EE);
             }
             case 1 -> {
-                // A podium: gold in the middle, silver and bronze beside it.
                 g.fill(x, y + 10, x + 8, y + 24, 0xFFC9D1DA);
                 g.fill(x + 8, y + 4, x + 16, y + 24, 0xFFFFCC44);
                 g.fill(x + 16, y + 14, x + 24, y + 24, 0xFFD98B4E);
@@ -153,7 +145,6 @@ final class DesktopIcons {
                 g.text(font, "3", x + 18, y + 16, 0xFF6E3A12, false);
             }
             case 2 -> {
-                // A newspaper.
                 g.fill(x + 1, y + 2, x + 23, y + 22, 0xFFF4F1E8);
                 g.fill(x + 3, y + 4, x + 21, y + 7, 0xFF2A2A2A);
                 for (int i = 0; i < 5; i++) {
@@ -162,7 +153,6 @@ final class DesktopIcons {
                 }
             }
             case COMPETITIONS -> {
-                // A gold cup with two handles on a wooden stand.
                 g.outline(x + 2, y + 3, 20, 8, 0xFFD9A520);
                 g.fill(x + 6, y + 1, x + 18, y + 11, 0xFFFFCC44);
                 g.fill(x + 7, y + 11, x + 17, y + 13, 0xFFFFCC44);
@@ -173,7 +163,6 @@ final class DesktopIcons {
                 g.fill(x + 5, y + 21, x + 19, y + 23, 0xFF6B431D);
             }
             case REWARDS -> {
-                // A red present with a gold ribbon and a bow.
                 g.outline(x + 5, y + 1, 7, 6, 0xFFFFCC44);
                 g.outline(x + 12, y + 1, 7, 6, 0xFFFFCC44);
                 g.fill(x + 1, y + 6, x + 23, y + 11, 0xFFE8505C);
@@ -183,7 +172,6 @@ final class DesktopIcons {
                 g.fill(x + 10, y + 6, x + 11, y + 23, 0xFFFFE9A0);
             }
             case BROWSE -> {
-                // A list of stocks with a magnifying glass over it.
                 g.fill(x + 1, y + 1, x + 19, y + 22, 0xFFDDE4EE);
                 g.fill(x + 2, y + 2, x + 18, y + 21, 0xFF0F1A26);
                 for (int i = 0; i < 4; i++) {
@@ -195,12 +183,10 @@ final class DesktopIcons {
                 for (int i = 0; i < 4; i++) g.fill(x + 19 + i, y + 17 + i, x + 22 + i, y + 20 + i, 0xFFD9A520);
             }
             case 4 -> {
-                // A gear, with a soft shadow so it shows on any sky.
                 ComputerDesktop.gear(g, x + 2, y + 2, 2, 0x50000000);
                 ComputerDesktop.gear(g, x + 1, y + 1, 2, 0xFFC9D1DA);
             }
             default -> {
-                // A bank: roof, columns and steps, with an emerald on top.
                 g.fill(x + 2, y + 8, x + 22, y + 10, 0xFFE8E2D0);
                 g.fill(x + 6, y + 6, x + 18, y + 8, 0xFFE8E2D0);
                 g.fill(x + 10, y + 4, x + 14, y + 6, 0xFFE8E2D0);

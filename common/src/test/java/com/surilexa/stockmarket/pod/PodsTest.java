@@ -27,7 +27,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class PodsTest {
     private static final long HOUR = 3_600_000L;
     private static final long DAY = 24 * HOUR;
-    /** A whole minute, since settings are kept to the minute. */
     private static final long NOW = 1_797_600_000_000L;
     private static final UUID ANA = new UUID(0, 1);
     private static final UUID BEN = new UUID(0, 2);
@@ -54,7 +53,6 @@ class PodsTest {
         return c.pod();
     }
 
-    /** Ana's pod with Ben and Cam in it, started. */
     private Pod started() {
         Pod pod = make("Winter Cup");
         for (UUID id : List.of(BEN, CAM)) {
@@ -348,9 +346,6 @@ class PodsTest {
                 java.util.stream.Stream.of(1, 2, 3, 4, 11, 12, 13, 21, 22, 103, 111).map(Pods::place).toList());
     }
 
-    // ---------------------------------------------------------------- seasons that repeat, and the server's own
-
-    /** Mon, Dec 21, 2026 at 9:30 AM New York time. */
     private static final long MONDAY = MarketHours.openOn("2026-12-21");
 
     private Pod repeating(Repeat often, long end) {
@@ -504,7 +499,6 @@ class PodsTest {
         loaded.sanitize();
         assertEquals(pod.next, loaded.get(pod.id).next);
         assertEquals(Repeat.MONTH, loaded.get(pod.id).settings.repeat());
-        // A pod saved before seasons could repeat.
         Pods old = gson.fromJson("{\"pods\":{\"7\":{\"id\":\"7\",\"owner\":\"" + ANA + "\",\"state\":\"OPEN\",\"settings\":{\"name\":\"A\","
                 + "\"startsAt\":1,\"endsAt\":2,\"cash\":100,\"hours\":\"REGULAR\",\"shortPercent\":0}}}}", Pods.class);
         old.sanitize();

@@ -23,23 +23,19 @@ final class AccountMenu {
         return p == null ? List.of() : p.accounts();
     }
 
-    /** True when there's another account to switch to. */
     static boolean hasChoice() {
         return accounts().size() > 1;
     }
 
-    /** True while a season's account is in use. */
     static boolean inSeason() {
         Payloads.AccountEntry a = ClientMarketData.account();
         return a != null && !a.isMain();
     }
 
-    /** "Main account", or the season's name. */
     static String label() {
         return inSeason() ? ClientMarketData.account().name() : "Main account";
     }
 
-    /** What the account in use is about, for a tooltip. */
     static String tip() {
         if (!inSeason()) return "You're using your main account. Click to switch to a season you're in.";
         Payloads.AccountEntry a = ClientMarketData.account();
@@ -50,7 +46,6 @@ final class AccountMenu {
                 + (you == null || you.left() ? "" : " You're " + Pods.place(you.place()) + " of " + pod.players() + ".") + " Click to switch accounts.";
     }
 
-    /** The pod with this number, or null. */
     static PodPayloads.PodEntry pod(String id) {
         if (ClientMarketData.pods() != null) {
             for (PodPayloads.PodEntry p : ClientMarketData.pods().pods()) if (p.id().equals(id)) return p;
@@ -58,18 +53,12 @@ final class AccountMenu {
         return null;
     }
 
-    /** Uses another account from now on: "" for the main one. */
     static void use(String id) {
         if (!id.equals(ClientMarketData.accountId())) {
             Services.NETWORK.sendToServer(PodPayloads.PodAction.of(PodPayloads.Action.USE, id));
         }
     }
 
-    /**
-     * Every account, with the one in use marked.
-     *
-     * @param competitions opens the Competitions app, or null where there's none (on the Phone)
-     */
     static DropdownMenu open(int x, int y, int w, int h, Runnable competitions, Font font, int screenW, int screenH) {
         List<Payloads.AccountEntry> accounts = accounts();
         List<DropdownMenu.Option> options = new ArrayList<>();

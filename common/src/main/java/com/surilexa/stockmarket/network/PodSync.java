@@ -23,21 +23,15 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
-/** Sends players their pods and handles what they do in the Competitions app. Server thread only. */
+/**
+ * Sends players their pods and handles what they do in the Competitions app. Server thread only.
+ */
 public final class PodSync {
-    /** Players whose pods changed since they were last sent. */
     private static final Set<UUID> queued = new HashSet<>();
-    /** Something changed that everyone sees. */
     private static boolean everyone;
 
-    /**
-     * Roughly how much item data one packet may carry, counted in the items' saved form. Anything
-     * past it is sent as a plain item without its details, so a pile of items with a lot in them
-     * can't make a packet too big for the game.
-     */
     private static final int ITEM_DATA = 200_000;
 
-    /** What a player can do in the app in a short time. Things that others get a message about cost more. */
     private static final RequestLimit limit = new RequestLimit(30, 3);
 
     private PodSync() {}
@@ -48,17 +42,14 @@ public final class PodSync {
         limit.clear();
     }
 
-    /** Sends the player their pods again soon. */
     public static void queue(UUID player) {
         queued.add(player);
     }
 
-    /** Sends everyone their pods again soon. */
     public static void queueEveryone() {
         everyone = true;
     }
 
-    /** Called twice a second. */
     static void flush(MinecraftServer server) {
         if (everyone) server.getPlayerList().getPlayers().forEach(p -> queued.add(p.getUUID()));
         everyone = false;
@@ -102,7 +93,6 @@ public final class PodSync {
                 pod.canJoin(me, now), pod.announced, pod.season, pod.playing(), pod.next, pod.inviteEnds(me));
     }
 
-    /** Loads items for one packet, within its {@link #ITEM_DATA}. */
     private static final class Items {
         private final HolderLookup.Provider registries;
         private int used;
@@ -117,8 +107,6 @@ public final class PodSync {
             return used <= ITEM_DATA || stack.isEmpty() ? stack : new ItemStack(stack.getItem(), stack.getCount());
         }
     }
-
-    // ------------------------------------------------------------------------- request handlers
 
     public static void handleRequest(ServerPlayer player) {
         queue(player.getUUID());
@@ -191,12 +179,11 @@ public final class PodSync {
         }
     }
 
-    /** One of the player's own pods; others don't exist as far as they're told. */
     private static Pod find(ServerPlayer player, String id) {
         Pod pod = AccountStore.get().pods().get(id);
         UUID me = player.getUUID();
         if (pod != null && Pods.sees(pod, me, PodService.isAdmin(player))) return pod;
-        queue(me); // their list is out of date
+        queue(me);
         reply(player, TradeResult.fail("That pod is gone, or you aren't in it any more"));
         return null;
     }

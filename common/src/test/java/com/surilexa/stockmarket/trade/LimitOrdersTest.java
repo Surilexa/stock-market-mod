@@ -43,13 +43,11 @@ class LimitOrdersTest {
         assertTrue(buy(a, "$600", "180").success());
         assertEquals(0, a.availableCash().compareTo(d("400.00")));
         assertEquals(0, a.cash.compareTo(d("1000.00")), "placing an order doesn't spend anything yet");
-        // A market buy can only use the free $400.
         var fill = Ledger.fillBuy(a, "NVDA", TradeAmount.parse("$500"), d("100"), config);
         assertTrue(fill.success(), fill.result().message());
         assertEquals(0, fill.shares().compareTo(d("4")));
         assertEquals(0, a.cash.compareTo(d("600.00")));
         assertFalse(Ledger.fillBuy(a, "NVDA", TradeAmount.parse("1"), d("100"), config).success());
-        // And another order can't hold cash that's already held.
         assertFalse(buy(a, "$100", "180").success());
     }
 
@@ -72,7 +70,6 @@ class LimitOrdersTest {
         var fill = LimitOrders.fill(a, o, d("175.50"), config);
         assertTrue(fill.success(), fill.result().message());
         assertTrue(a.orders.isEmpty());
-        // $500 at $175.50 = 2.849 shares, never more than $500.
         assertEquals(0, fill.shares().compareTo(d("2.8490")));
         assertTrue(a.cash.compareTo(d("500.00")) >= 0);
         assertEquals(0, a.heldCash().signum(), "nothing is held after the fill");
@@ -87,7 +84,6 @@ class LimitOrdersTest {
         a.positions.put("AAPL", pos);
         Account.Order o = sell(a, "6", "200").order();
         assertEquals(0, a.availableShares("AAPL").compareTo(d("4")));
-        // Only the 4 free shares can be sold right away.
         var market = Ledger.fillSell(a, "AAPL", TradeAmount.parse("all"), d("190"), config);
         assertTrue(market.success());
         assertEquals(0, market.shares().compareTo(d("4")));
@@ -152,7 +148,7 @@ class LimitOrdersTest {
         Account a = account("1000.00");
         Account.Order dollars = buy(a, "$500", "180").order();
         Account.Order shares = buy(a, "2", "180").order();
-        a.cash = d("100.00"); // an op took money away, so the orders hold more than the account has
+        a.cash = d("100.00");
         var partial = LimitOrders.fill(a, dollars, d("170"), config);
         assertTrue(partial.success(), "the first order to fill buys what the cash left allows: " + partial.result().message());
         assertEquals(0, partial.shares().compareTo(d("0.5882")));
@@ -193,9 +189,7 @@ class LimitOrdersTest {
         long wednesdayMorning = ZonedDateTime.of(2026, 12, 16, 10, 0, 0, 0, ny).toInstant().toEpochMilli();
         assertEquals(wednesdayMorning, MarketHours.sessionStart(wednesdayMorning, true), "starts right away while open");
 
-        // A 24-hour order placed Friday night runs from Monday's open to Tuesday's.
         assertEquals(mondayOpen + 24 * 3_600_000L, LimitOrders.expiryFor(24, MarketHours.sessionStart(fridayEvening, false)));
-        // An until-close order placed Friday night ends at Monday's close.
         long mondayClose = ZonedDateTime.of(2026, 12, 21, 16, 0, 0, 0, ny).toInstant().toEpochMilli();
         assertEquals(mondayClose, LimitOrders.expiryFor(0, MarketHours.sessionStart(fridayEvening, false)));
     }
@@ -205,12 +199,10 @@ class LimitOrdersTest {
         ZoneId ny = ZoneId.of("America/New_York");
         long fridayEvening = ZonedDateTime.of(2026, 12, 18, 21, 28, 0, 0, ny).toInstant().toEpochMilli();
         long mondayOpen = MarketHours.sessionStart(fridayEvening, false);
-        // 72 hours from Monday's open ends Thursday, more than 72 hours after Friday night, and that's fine.
         LimitOrders.Placed placed = LimitOrders.place(account("1000"), "AAPL", true, TradeAmount.parse("$100"), d("100"),
                 fridayEvening, mondayOpen, LimitOrders.expiryFor(72, mondayOpen), config);
         assertTrue(placed.success(), placed.result().message());
         assertEquals(mondayOpen, placed.order().startsAt);
-        // One hour past the longest from the start is still too long.
         assertFalse(LimitOrders.place(account("1000"), "AAPL", true, TradeAmount.parse("$100"), d("100"),
                 fridayEvening, mondayOpen, LimitOrders.expiryFor(73, mondayOpen), config).success());
     }

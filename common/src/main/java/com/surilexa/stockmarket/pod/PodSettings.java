@@ -10,16 +10,6 @@ import java.math.RoundingMode;
 /**
  * The rules of a season, picked by the pod's creator. They can change until the season starts. Pure
  * Java, shared by the server and the form on the Computer.
- *
- * @param startsAt      epoch millis when trading starts
- * @param endsAt        epoch millis when trading stops and the winners are decided
- * @param cash          what every season account starts with
- * @param shortPercent  most an account can be short, in percent of its net worth; 0 for no shorts
- * @param borrowFees    charge a nightly fee for shares sold short
- * @param dayTradeLimit the pattern day trader rule for accounts under $25,000
- * @param repeat        how often the season comes back
- * @param inviteNew     for a server-wide season: whether someone who plays on the server for the first time is invited right away
- * @param description   what the competition is about, in the creator's words; "" without one
  */
 public record PodSettings(String name, long startsAt, long endsAt, BigDecimal cash, TradingRules.Hours hours, int shortPercent,
                           boolean borrowFees, boolean dayTradeLimit, Repeat repeat, Boolean inviteNew, String description) {
@@ -34,28 +24,23 @@ public record PodSettings(String name, long startsAt, long endsAt, BigDecimal ca
     private static final long DAY = 24 * HOUR;
     public static final long MIN_LENGTH = HOUR;
     public static final long MAX_LENGTH = 366 * DAY;
-    /** The furthest ahead a season can be planned. */
     public static final long MAX_AHEAD = 366 * DAY;
 
     public PodSettings {
-        // Saved before these existed.
         if (repeat == null) repeat = Repeat.OFF;
         if (inviteNew == null) inviteNew = true;
         if (description == null) description = "";
     }
 
-    /** A season that doesn't repeat. */
     public PodSettings(String name, long startsAt, long endsAt, BigDecimal cash, TradingRules.Hours hours, int shortPercent,
                        boolean borrowFees, boolean dayTradeLimit) {
         this(name, startsAt, endsAt, cash, hours, shortPercent, borrowFees, dayTradeLimit, Repeat.OFF, true, "");
     }
 
-    /** A season with the usual rules: $50,000 each, regular hours, short limit 100%, borrow fees, no day trade rule. */
     public static PodSettings usual(String name, long startsAt, long endsAt) {
         return new PodSettings(name, startsAt, endsAt, DEFAULT_CASH, TradingRules.Hours.REGULAR, DEFAULT_SHORT, true, false);
     }
 
-    /** The same settings with tidy values: no double spaces in the name, whole cents, times to the minute. */
     public PodSettings tidy() {
         String n = name == null ? "" : name.strip().replaceAll("\\s+", " ").replaceAll("[\\p{Cntrl}\u00a7\"]", "");
         return new PodSettings(n, startsAt / 60_000L * 60_000L, endsAt / 60_000L * 60_000L,
@@ -63,7 +48,6 @@ public record PodSettings(String name, long startsAt, long endsAt, BigDecimal ca
                 shortPercent, borrowFees, dayTradeLimit, repeat, inviteNew, tidyText(description));
     }
 
-    /** Single spaces, at most one empty line at a time, and nothing that isn't text. */
     private static String tidyText(String text) {
         return text.replace("\r", "").replace('\t', ' ').replaceAll("[\\p{Cntrl}\u00a7&&[^\n]]", "").replaceAll(" +", " ").replaceAll(" ?\n ?", "\n")
                 .replaceAll("\n{3,}", "\n\n").strip();
@@ -73,7 +57,6 @@ public record PodSettings(String name, long startsAt, long endsAt, BigDecimal ca
         return during(start, endsAt);
     }
 
-    /** The same rules at another time. */
     public PodSettings during(long start, long end) {
         return new PodSettings(name, start, end, cash, hours, shortPercent, borrowFees, dayTradeLimit, repeat, inviteNew, description);
     }
@@ -90,7 +73,6 @@ public record PodSettings(String name, long startsAt, long endsAt, BigDecimal ca
         return new PodSettings(name, startsAt, endsAt, cash, hours, shortPercent, borrowFees, dayTradeLimit, repeat, inviteNew, text);
     }
 
-    /** Why these settings can't be used, in words for the creator, or null when they're fine. */
     public String problem(long now) {
         if (name == null || name.isBlank()) return "Give the pod a name";
         if (name.length() > MAX_NAME) return "The name can have at most " + MAX_NAME + " characters";
@@ -107,7 +89,6 @@ public record PodSettings(String name, long startsAt, long endsAt, BigDecimal ca
         return repeat.problem(endsAt - startsAt);
     }
 
-    /** "$50,000.00 each, regular hours, shorts up to 100% of net worth, day trade rule off", for chat messages. */
     public String describe() {
         String trading = switch (hours) {
             case REGULAR -> "regular hours";
@@ -123,7 +104,6 @@ public record PodSettings(String name, long startsAt, long endsAt, BigDecimal ca
         return new TradingRules(hours, shortPercent, borrowFees, dayTradeLimit);
     }
 
-    /** False for settings from a damaged save. */
     boolean usable() {
         return name != null && !name.isBlank() && endsAt > startsAt && cash != null && cash.signum() > 0 && hours != null
                 && shortPercent >= 0 && shortPercent <= MAX_SHORT;

@@ -18,7 +18,6 @@ public class ListsWindow extends FloatingWindow {
     private static final int ROW_H = 12;
     private static final int HEAD_H = 14;
 
-    /** A clickable area drawn this frame. */
     private record Hit(int x1, int y1, int x2, int y2, Runnable action) {
         boolean contains(double mx, double my) {
             return mx >= x1 && mx < x2 && my >= y1 && my < y2;
@@ -37,12 +36,10 @@ public class ListsWindow extends FloatingWindow {
         this(x, y, WIDTH, height());
     }
 
-    /** With the size it had before. */
     ListsWindow(int x, int y, int w, int h) {
         super(x, y, w, h, 180, 90, true);
     }
 
-    /** Tall enough for everything, up to a limit; it scrolls past that. */
     private static int height() {
         int lists = SavedLists.all().size();
         int content = ROW_H + 3 + HEAD_H + (Catalog.sectors().size() + 1) / 2 * ROW_H + 3 + HEAD_H + (lists + 1) * ROW_H;
@@ -72,7 +69,6 @@ public class ListsWindow extends FloatingWindow {
         boolean inside = mouseY >= cy && mouseY < cy + ch;
         int y = cy - scroll;
 
-        // Every stock on the board.
         int all = ClientMarketData.quotes().size();
         row(g, font, cx, y, cw, cy, ch, mouseX, inside ? mouseY : -1000, view.showing(MarketView.Scope.ALL, null),
                 view::showAll, null);
@@ -81,7 +77,6 @@ public class ListsWindow extends FloatingWindow {
         g.text(font, count, cx + cw - 2 - font.width(count), y + 2, Theme.LABEL, false);
         y += ROW_H + 3;
 
-        // Sectors, two columns.
         g.text(font, "Sectors", cx, y + 3, Theme.GOLD, false);
         g.fill(cx + font.width("Sectors") + 4, y + 7, cx + cw, y + 8, Theme.BORDER);
         y += HEAD_H;
@@ -100,7 +95,6 @@ public class ListsWindow extends FloatingWindow {
         }
         y += sectorRows * ROW_H + 3;
 
-        // The player's own filters.
         g.text(font, "My filters", cx, y + 3, Theme.GOLD, false);
         g.fill(cx + font.width("My filters") + 4, y + 7, cx + cw, y + 8, Theme.BORDER);
         y += HEAD_H;
@@ -123,7 +117,6 @@ public class ListsWindow extends FloatingWindow {
         }
     }
 
-    /** Draws a row's highlight and remembers where it can be clicked. */
     private void row(GuiGraphicsExtractor g, Font font, int x, int y, int w, int cy, int ch, int mouseX, int mouseY,
                      boolean picked, Runnable pick, String tip) {
         boolean hover = mouseX >= x && mouseX < x + w && mouseY >= y && mouseY < y + ROW_H;

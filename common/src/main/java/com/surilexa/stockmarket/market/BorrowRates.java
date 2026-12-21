@@ -7,18 +7,14 @@ package com.surilexa.stockmarket.market;
  * is (or, when its size isn't known, the cheaper the stock is).
  */
 public final class BorrowRates {
-    /** How easy the shares are to borrow, from Alpaca's stock list. */
     public enum Status { EASY, HARD, UNKNOWN }
 
     public static final double EASY_RATE = 0.3;
-    /** Without a list to go by, companies at least this big count as easy to borrow. */
     private static final double BIG_COMPANY = 2e9;
-    /** The same for stocks whose company size isn't known either. */
     private static final double NORMAL_PRICE = 10;
 
     private BorrowRates() {}
 
-    /** @param marketCap dollars, or 0 when it isn't known */
     public static double yearlyPercent(Status status, double price, double marketCap) {
         if (easy(status, price, marketCap)) return EASY_RATE;
         if (marketCap > 0) {

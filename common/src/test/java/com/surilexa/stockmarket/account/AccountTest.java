@@ -20,7 +20,7 @@ class AccountTest {
     @Test
     void ordersFromOlderSavesLoadAsLimitOrders() {
         Account a = new Account();
-        Account.Order old = order(3, null); // saved before order types existed
+        Account.Order old = order(3, null);
         old.limit = new BigDecimal("150.00");
         old.heldCash = null;
         a.orders.add(old);
@@ -51,14 +51,14 @@ class AccountTest {
     @Test
     void unusableOrdersAreDropped() {
         Account a = new Account();
-        a.orders.add(order(1, Account.OrderType.LIMIT)); // no limit price
-        a.orders.add(order(2, Account.OrderType.STOP)); // no stop price
+        a.orders.add(order(1, Account.OrderType.LIMIT));
+        a.orders.add(order(2, Account.OrderType.STOP));
         Account.Order noTrail = order(3, Account.OrderType.TRAILING_STOP);
         noTrail.stopPrice = new BigDecimal("90");
         a.orders.add(noTrail);
         Account.Order dollars = order(4, Account.OrderType.STOP);
         dollars.stopPrice = new BigDecimal("90");
-        dollars.amount = "$500"; // stops sell shares
+        dollars.amount = "$500";
         a.orders.add(dollars);
         Account.Order buyStop = order(5, Account.OrderType.STOP);
         buyStop.stopPrice = new BigDecimal("90");

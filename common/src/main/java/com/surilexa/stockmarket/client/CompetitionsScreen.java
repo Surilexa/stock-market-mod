@@ -53,19 +53,15 @@ public class CompetitionsScreen extends ComputerScreen {
     private static final int W = 420;
     private static final int H = 252;
     private static final int LIST_W = 136;
-    /** A pod in the list: its name and a line about it. */
     private static final int POD_H = 24;
     private static final int ROW_H = 12;
     private static final int TAB_H = 13;
     private static final int BUTTON_H = 16;
-    /** A line of the form. */
     private static final int FORM_H = 17;
     private static final int FORM_LABEL_W = 82;
     private static final int PRIZE_H = 28;
     private static final int PARCELS_H = 34;
-    /** How long a button that needs a second click waits for it. */
     private static final long CONFIRM_MS = 4_000;
-    /** How long the form waits for the server's answer before it can be sent again. */
     private static final long ANSWER_MS = 5_000;
 
     private static final DateTimeFormatter LONG_DATE = DateTimeFormatter.ofPattern("EEE, MMM d, yyyy 'at' h:mm a", Locale.US);
@@ -95,17 +91,14 @@ public class CompetitionsScreen extends ComputerScreen {
 
     private enum Tab { PLAYERS, RULES, REWARDS }
 
-    /** A clickable area drawn this frame. */
     private record Hit(int x1, int y1, int x2, int y2, Runnable click) {
         boolean contains(double mx, double my) {
             return mx >= x1 && mx < x2 && my >= y1 && my < y2;
         }
     }
 
-    // Kept while the game runs, so the app opens where the player left it.
     private static String pickedId = "";
     private static Tab tab = Tab.PLAYERS;
-    /** What's in the form, or null. It stays when the player looks at something else first. */
     private static PodDraft draft;
     private static boolean editing;
 
@@ -113,15 +106,12 @@ public class CompetitionsScreen extends ComputerScreen {
     private int listScroll;
     private int scroll;
     private int maxScroll;
-    /** The place whose reward the buttons on the Rewards tab change: 0 for 1st. */
     private int prizePlace;
 
     private Button newButton;
     private Button serverButton;
     private Button claimButton;
-    /** Three under the right side, then two above them for admins, on the Players tab of a server season. */
     private final Button[] buttons = new Button[5];
-    /** What {@link #buttons} do, as their labels say. */
     private final Runnable[] actions = new Runnable[5];
     private Button inviteButton;
     private EditBox prizeBox;
@@ -141,33 +131,26 @@ public class CompetitionsScreen extends ComputerScreen {
     private Button dayTradesButton;
     private Button inviteNewButton;
 
-    /** The button that was clicked once and needs a second click, and until when. */
     private String confirming = "";
     private long confirmUntil;
-    /** The settings that were sent to the server, until its answer shows up in the list. */
     private PodSettings sent;
     private long sentAt;
-    /** The pods there were before a new one was sent. */
     private Set<String> before = Set.of();
 
     public CompetitionsScreen(BlockPos computerPos) {
         super(Component.translatable("screen.stockmarket.competitions"), computerPos);
     }
 
-    /** Forgets the form and the picked pod, for when the player leaves the server. */
     static void forget() {
         pickedId = "";
         draft = null;
         editing = false;
     }
 
-    // -------------------------------------------------------------------------------- layout
-
     private int top() {
         return frameY + ComputerDesktop.TITLE_H + 6;
     }
 
-    /** The row of buttons under both sides. Two lines for messages are below it. */
     private int buttonsY() {
         return frameY + frameH - 40;
     }
@@ -227,13 +210,11 @@ public class CompetitionsScreen extends ComputerScreen {
             buttons[i].setPosition(x + i % 3 * (third + 2), i < 3 ? by : by - BUTTON_H - 4);
         }
 
-        // Inviting, on the Players tab.
         int iy = by - BUTTON_H - 4;
         inviteButton = button("Invite players", w, b -> openInvites());
         inviteButton.setPosition(x, iy);
         tip(inviteButton, INVITE_TIP);
 
-        // Rewards. The line above says which place they're for.
         prizeBox = box(x, iy, 72, 14, "Dollars", "Cash for the reward");
         prizeCashButton = button("Add cash", 58, b -> addPrizeCash());
         prizeCashButton.setPosition(x + 74, iy);
@@ -244,7 +225,6 @@ public class CompetitionsScreen extends ComputerScreen {
         });
         prizeBackButton.setPosition(x + 196, iy);
 
-        // The form.
         int fx = x + FORM_LABEL_W;
         int fw = w - FORM_LABEL_W;
         nameBox = box(fx, formY(0), fw, PodSettings.MAX_NAME, "Winter Cup", "The pod's name");
@@ -310,15 +290,11 @@ public class CompetitionsScreen extends ComputerScreen {
 
     private final Map<AbstractWidget, String> tips = new HashMap<>();
 
-    /** Sets a widget's tooltip, and only builds it again when the text changed. */
     private void tip(AbstractWidget widget, String text) {
         if (text.equals(tips.put(widget, text))) return;
         widget.setTooltip(text.isEmpty() ? null : Tooltip.create(Component.literal(text)));
     }
 
-    // ---------------------------------------------------------------------------------- the pods
-
-    /** The player's pods: open invitations first, then seasons that are on, ones being set up, and finished ones. */
     private static List<PodEntry> pods() {
         if (ClientMarketData.pods() == null) return List.of();
         List<PodEntry> out = new ArrayList<>(ClientMarketData.pods().pods());
@@ -326,7 +302,6 @@ public class CompetitionsScreen extends ComputerScreen {
         return out;
     }
 
-    /** The pod on the right side, or null while there's none or the form is open. */
     private static PodEntry picked() {
         if (editing && draft != null) return null;
         List<PodEntry> all = pods();
@@ -350,12 +325,10 @@ public class CompetitionsScreen extends ComputerScreen {
         return p.running() && System.currentTimeMillis() >= p.settings().endsAt();
     }
 
-    /** "Season 2" for a season that repeats, otherwise "". */
     private static String season(PodEntry p) {
         return p.season() > 1 || p.settings().repeat().on() ? "season " + p.season() : "";
     }
 
-    /** "starts in 2d 3h", "ends in 5h 10m", "ended Jan 22". */
     private static String timing(PodEntry p) {
         if (p.open()) return "starts in " + LimitTicket.timeLeft(p.settings().startsAt());
         if (over(p)) return "working out the results";
@@ -370,8 +343,6 @@ public class CompetitionsScreen extends ComputerScreen {
     private static String plural(long n, String word) {
         return n + " " + word + (n == 1 ? "" : "s");
     }
-
-    // ---------------------------------------------------------------------------------- the form
 
     private void newPod() {
         if (draft == null || !draft.isNew() || draft.server) {
@@ -394,7 +365,6 @@ public class CompetitionsScreen extends ComputerScreen {
 
     private void fillForm() {
         if (draft == null) return;
-        // Copied first: filling one box tells the draft about it.
         String name = draft.name;
         String cash = draft.cash;
         String shorts = draft.shorts;
@@ -424,7 +394,6 @@ public class CompetitionsScreen extends ComputerScreen {
         windows.all().forEach(FloatingWindow::close);
         windows.open(new DateTimeWindow(start ? "Season starts" : "Season ends", () -> start ? d.startsAt : d.endsAt, ms -> {
             if (start) {
-                // Moving the start moves the end with it, so the season keeps its length.
                 d.endsAt += ms - d.startsAt;
                 d.startsAt = ms;
             } else {
@@ -446,7 +415,6 @@ public class CompetitionsScreen extends ComputerScreen {
         Services.NETWORK.sendToServer(new PodPayloads.PodEdit(draft.podId, sent, draft.server, List.copyOf(draft.invites)));
     }
 
-    /** Closes the form once the pod shows up with what was sent. If the server refused, it says why and the form stays. */
     private void checkSent() {
         if (sent == null || draft == null) return;
         for (PodEntry p : pods()) {
@@ -514,9 +482,6 @@ public class CompetitionsScreen extends ComputerScreen {
         };
     }
 
-    // ------------------------------------------------------------------------- invites and rewards
-
-    /** The pod the open invite window is for: its number, or "" for the new one in the form. */
     private String inviteFor;
     private InviteWindow inviteWindow;
 
@@ -531,13 +496,11 @@ public class CompetitionsScreen extends ComputerScreen {
         windows.open(inviteWindow);
     }
 
-    /** The invite window, if it's still about what's on the right side. */
     private InviteWindow inviteWindowFor(boolean form, PodEntry pod) {
         boolean same = form ? !draft.server && !draft.later && draft.podId.equals(inviteFor) : pod != null && inviteButton.visible && pod.id().equals(inviteFor);
         return same ? inviteWindow : null;
     }
 
-    /** What the invite window says behind a name, or "" for a player who can be invited. */
     private String inviteStatus(String name) {
         if (inviteFor.isEmpty()) return draft != null && draft.invites.contains(name) ? "picked" : "";
         PodEntry pod = AccountMenu.pod(inviteFor);
@@ -550,7 +513,6 @@ public class CompetitionsScreen extends ComputerScreen {
         return pod.waiting().stream().anyMatch(w -> w.name().equalsIgnoreCase(name));
     }
 
-    /** Invites the player. For a pod that isn't made yet they're picked, and a second click takes that back. */
     private void clickPlayer(String name) {
         if (inviteFor.isEmpty()) {
             if (draft == null || draft.invites.remove(name)) return;
@@ -567,7 +529,6 @@ public class CompetitionsScreen extends ComputerScreen {
         }
     }
 
-    /** Invitations that were sent, until the server says they're there: names by pod, and since when. */
     private static final Map<String, Set<String>> inviting = new HashMap<>();
     private static long invitingSince;
 
@@ -577,7 +538,6 @@ public class CompetitionsScreen extends ComputerScreen {
         invitingSince = System.currentTimeMillis();
     }
 
-    /** Shows a notification for every invitation that arrived. If one was refused, the server's answer says why. */
     private void checkInvites() {
         if (inviting.isEmpty()) return;
         inviting.forEach((id, names) -> {
@@ -592,13 +552,11 @@ public class CompetitionsScreen extends ComputerScreen {
         if (System.currentTimeMillis() - invitingSince > ANSWER_MS) inviting.clear();
     }
 
-    /** How long a notification stays, about: names that follow within this time go into the same one. */
     private static final long TOAST_MS = 5_000;
     private static final Set<String> toasted = new LinkedHashSet<>();
     private static String toastedWhat = "";
     private static long toastedAt;
 
-    /** A notification about players: "Invited Ben", and "Invited 12 players" after more of them, instead of a pile of notifications. */
     private void toast(String what, List<String> names, String text) {
         long now = System.currentTimeMillis();
         String kind = what + text;
@@ -609,7 +567,6 @@ public class CompetitionsScreen extends ComputerScreen {
         toast(what + (toasted.size() <= 2 ? String.join(" and ", toasted) : toasted.size() + " players"), text);
     }
 
-    /** A notification in the top right corner. It takes the place of the last one. */
     private void toast(String title, String text) {
         SystemToast.addOrUpdate(minecraft.gui.toastManager(), INVITE_TOAST, Component.literal(title), Component.literal(text));
     }
@@ -632,8 +589,6 @@ public class CompetitionsScreen extends ComputerScreen {
         return place < pod.prizes().size() && !pod.prizes().get(place).isEmpty();
     }
 
-    // --------------------------------------------------------------------------------- widgets
-
     private void action(int i, String label, String tip, boolean active, Runnable run) {
         buttons[i].visible = true;
         buttons[i].active = active;
@@ -642,7 +597,6 @@ public class CompetitionsScreen extends ComputerScreen {
         actions[i] = run;
     }
 
-    /** A button for something that can't be undone: the first click asks, the second one does it. */
     private void risky(int i, Action action, PodEntry pod, String label, String sure, String tip) {
         String key = action + pod.id();
         boolean asked = key.equals(confirming) && System.currentTimeMillis() < confirmUntil;
@@ -721,7 +675,6 @@ public class CompetitionsScreen extends ComputerScreen {
         } else if (pod != null) {
             podActions(pod);
         }
-        // The item window is about one pod's reward, and the date window about the form.
         for (FloatingWindow w : windows.all()) {
             if (w instanceof ItemPickerWindow p && (!rewarding || !p.podId.equals(pod.id()) || p.place != prizePlace)) w.close();
             if (w instanceof DateTimeWindow && !form) w.close();
@@ -778,8 +731,6 @@ public class CompetitionsScreen extends ComputerScreen {
         }
     }
 
-    // -------------------------------------------------------------------------------- drawing
-
     @Override
     public void extractRenderState(GuiGraphicsExtractor g, int realMouseX, int realMouseY, float partial) {
         updateWidgets();
@@ -802,12 +753,9 @@ public class CompetitionsScreen extends ComputerScreen {
         drawOnTop(g, realMouseX, realMouseY);
     }
 
-    /** What the server answered, or what's wrong in the form. */
     private void drawMessage(GuiGraphicsExtractor g) {
-        // Answers from the server show in the window that's in use.
         String text = isBehind() ? "" : ClientMarketData.feedback();
         int color = ClientMarketData.feedbackSuccess() ? Theme.GREEN : Theme.RED;
-        // A server season's form has one more row, so what's wrong in it goes here.
         String problem = editing && draft != null && draft.server ? draft.problem(System.currentTimeMillis()) : null;
         if (problem != null) {
             text = problem;
@@ -824,7 +772,6 @@ public class CompetitionsScreen extends ComputerScreen {
         int y = top();
         PodPayloads.PodsData data = ClientMarketData.pods();
         if (data != null && !data.parcels().isEmpty()) {
-            // Items the player won, or that came back from a cancelled pod.
             g.fill(x, y, x + LIST_W, y + PARCELS_H - 4, Theme.PANEL);
             g.text(font, "Rewards for you", x + 3, y + 2, Theme.GOLD, Theme.SHADOW);
             for (int i = 0; i < data.parcels().size() && i < 5; i++) {
@@ -871,7 +818,6 @@ public class CompetitionsScreen extends ComputerScreen {
         hits.add(new Hit(x, y, x + LIST_W, y + POD_H, () -> show(p.id())));
     }
 
-    /** What the app is about, while there's nothing to show. */
     private void drawWelcome(GuiGraphicsExtractor g) {
         if (ClientMarketData.pods() == null) return;
         int x = paneX();
@@ -933,7 +879,6 @@ public class CompetitionsScreen extends ComputerScreen {
         if (tab == Tab.PLAYERS) right(g, count, paneX() + paneW(), y + 3, Theme.DIM);
     }
 
-    /** Who's in before the season starts, then who hasn't answered yet. */
     private void drawPlayers(GuiGraphicsExtractor g, PodEntry pod, int mouseX, int mouseY) {
         int x = paneX();
         int w = paneW();
@@ -969,7 +914,6 @@ public class CompetitionsScreen extends ComputerScreen {
         }
     }
 
-    /** A row for someone who hasn't answered their invitation yet. Its highlight is already there. */
     private void drawWaiting(GuiGraphicsExtractor g, PodEntry pod, PodPayloads.WaitingEntry asked, int nameX, int x, int w, int ry, boolean hover,
                              int mouseX, int mouseY) {
         g.text(font, asked.name(), nameX, ry + 2, Theme.LABEL, false);
@@ -977,7 +921,6 @@ public class CompetitionsScreen extends ComputerScreen {
         if (pod.yours()) removeCross(g, pod, asked.name(), "Take the invitation back", x + w, ry, hover, mouseX, mouseY);
     }
 
-    /** The X at the end of a row that takes someone out of the pod. */
     private void removeCross(GuiGraphicsExtractor g, PodEntry pod, String name, String tip, int right, int ry, boolean hover, int mouseX, int mouseY) {
         boolean over = hover && mouseX >= right - 12;
         g.text(font, "\u2715", right - 9, ry + 2, over ? Theme.RED : Theme.DIM, false);
@@ -985,12 +928,10 @@ public class CompetitionsScreen extends ComputerScreen {
         hits.add(new Hit(right - 12, ry, right, ry + ROW_H, () -> send(new PodAction(Action.REMOVE, pod.id(), name, 0))));
     }
 
-    /** True while the player has an invitation that runs out. A server season's doesn't. */
     private static boolean ownInvite(PodEntry pod) {
         return pod != null && pod.invited() && !pod.server();
     }
 
-    /** Where the list on the Players tab ends: above the invite row when that's there. */
     private int listBottom() {
         return (inviteButton.visible || buttons[3].visible ? inviteButton.getY() : buttonsY() - (ownInvite(picked()) ? 12 : 0)) - 4;
     }
@@ -1006,7 +947,6 @@ public class CompetitionsScreen extends ComputerScreen {
         right(g, "Gain", x + w, y, Theme.LABEL);
         g.fill(x, y + 9, x + w, y + 10, Theme.BORDER);
         y += 13;
-        // Then the players who were invited while the season was on and haven't answered.
         int total = pod.members().size() + pod.waiting().size();
         int rows = scrollRows(total, listBottom() - y);
         for (int i = 0; i < rows && i + scroll < total; i++) {
@@ -1046,7 +986,6 @@ public class CompetitionsScreen extends ComputerScreen {
         int start = from - scroll * ROW_H;
         int y = start;
         if (!s.description().isEmpty()) {
-            // What the creator wrote, in a box above the rules.
             List<FormattedCharSequence> lines = font.split(Component.literal(s.description()), paneW() - 12);
             int h = lines.size() * 10 + 6;
             g.fill(paneX(), y, paneX() + paneW(), y + h, Theme.PANEL);
@@ -1101,7 +1040,6 @@ public class CompetitionsScreen extends ComputerScreen {
         maxScroll = Math.max(0, (total - (bottom - from) + ROW_H - 1) / ROW_H);
         scroll = Math.min(scroll, maxScroll);
         if (maxScroll > 0) thumb(g, paneX() + paneW() + 2, from, bottom - from, bottom - from, total, Math.min(scroll * ROW_H, total - (bottom - from)));
-        // Rows that are scrolled out of view can't be clicked.
         for (int i = firstHit; i < hits.size(); i++) {
             Hit h = hits.get(i);
             hits.set(i, new Hit(h.x1(), Math.max(from, h.y1()), h.x2(), Math.min(bottom, h.y2()), h.click()));
@@ -1120,7 +1058,6 @@ public class CompetitionsScreen extends ComputerScreen {
         return y + 13;
     }
 
-    /** The time in New York, for players who live somewhere else. */
     private static String newYork(long epochMs) {
         Instant at = Instant.ofEpochMilli(epochMs);
         return ZoneId.systemDefault().getRules().getOffset(at).equals(MarketHours.NEW_YORK.getRules().getOffset(at)) ? ""
@@ -1165,7 +1102,6 @@ public class CompetitionsScreen extends ComputerScreen {
         }
     }
 
-    /** "Ana is 1st now", "Won by Ana". */
     private static String holder(PodEntry pod, int place) {
         for (PodPayloads.MemberEntry m : pod.members()) {
             if (m.place() == place) return pod.ended() ? Pods.place(place) + ": " + m.name() : m.name() + " is " + Pods.place(place) + " now";
@@ -1196,13 +1132,11 @@ public class CompetitionsScreen extends ComputerScreen {
         }
     }
 
-    /** "29 days", "7 hours". */
     private static String length(long ms) {
         if (ms <= 0) return "Length";
         return ms >= 48 * 3_600_000L ? plural(Math.round(ms / 86_400_000.0), "day") : plural(Math.round(ms / 3_600_000.0), "hour");
     }
 
-    /** "$1,000,000", without cents. */
     private static String short$(BigDecimal dollars) {
         return Money.usd(dollars).replace(".00", "");
     }
@@ -1214,9 +1148,6 @@ public class CompetitionsScreen extends ComputerScreen {
         if (inside(mouseX, mouseY, x, y, FORM_LABEL_W - 4, BUTTON_H)) tooltip(g, tip, mouseX, mouseY);
     }
 
-    // -------------------------------------------------------------------------- drawing helpers
-
-    /** How many rows fit, after keeping the scroll position in range. */
     private int scrollRows(int total, int room) {
         int rows = Math.max(1, room / ROW_H);
         maxScroll = Math.max(0, total - rows);
@@ -1224,7 +1155,6 @@ public class CompetitionsScreen extends ComputerScreen {
         return rows;
     }
 
-    /** A thin bar that shows where a long list is scrolled to. */
     private static void thumb(GuiGraphicsExtractor g, int x, int y, int h, int rows, int total, int at) {
         if (total <= rows) return;
         int size = Math.max(8, h * rows / total);
@@ -1236,7 +1166,6 @@ public class CompetitionsScreen extends ComputerScreen {
     private void item(GuiGraphicsExtractor g, ItemStack stack, String note, int x, int y, int mouseX, int mouseY) {
         boolean hover = inside(mouseX, mouseY, x, y, 17, 17);
         if (stack.isEmpty()) {
-            // From a mod that isn't installed now. The server keeps it.
             g.text(font, "?", x + 5, y + 4, Theme.DIM, false);
             if (hover) tooltip(g, "This item can't be loaded right now. It's kept safe until it can", mouseX, mouseY);
             return;
@@ -1264,8 +1193,6 @@ public class CompetitionsScreen extends ComputerScreen {
         if (font.width(text) <= w) return text;
         return font.plainSubstrByWidth(text, Math.max(0, w - font.width("..."))).stripTrailing() + "...";
     }
-
-    // ---------------------------------------------------------------------------------- input
 
     @Override
     protected void leaveWindows() {
@@ -1303,7 +1230,6 @@ public class CompetitionsScreen extends ComputerScreen {
         return open != null ? menu == null && open.charTyped(event) : super.charTyped(event);
     }
 
-    /** The invite window while its search box has the keyboard, or null. */
     private InviteWindow typingInvite() {
         for (FloatingWindow w : windows.all()) if (w instanceof InviteWindow i && i.typing()) return i;
         return null;
@@ -1320,7 +1246,6 @@ public class CompetitionsScreen extends ComputerScreen {
         if (!event.isEscape() && typingDescription() != null) return typingDescription().keyPressed(event);
         if (!event.isEscape() && typingInvite() != null) return typingInvite().keyPressed(event);
         if (event.isEscape()) {
-            // Escape closes the window on top first, then the form, then this window, then the Computer.
             if (closeTopWindow()) return true;
             if (editing && draft != null) {
                 editing = false;

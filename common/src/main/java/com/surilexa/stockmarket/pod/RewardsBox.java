@@ -19,7 +19,6 @@ import java.util.UUID;
 final class RewardsBox extends SimpleContainer implements RewardsMenu.Source {
     private final UUID player;
     private final HolderLookup.Provider registries;
-    /** The saved parcel each slot's item came from, and how many it held. */
     private final Pods.Parcel[] from = new Pods.Parcel[RewardsMenu.SIZE];
     private final int[] counts = new int[RewardsMenu.SIZE];
     private int more;
@@ -40,7 +39,7 @@ final class RewardsBox extends SimpleContainer implements RewardsMenu.Source {
         Arrays.fill(from, null);
         for (Pods.Parcel p : AccountStore.get().pods().parcels(player)) {
             ItemStack stack = PodService.load(p.item(), registries);
-            if (stack.isEmpty()) continue; // from a mod that isn't installed right now: kept until it is
+            if (stack.isEmpty()) continue;
             if (slot == getContainerSize()) {
                 more++;
                 continue;
@@ -92,7 +91,6 @@ final class RewardsBox extends SimpleContainer implements RewardsMenu.Source {
 
     @Override
     public void closed(Player who) {
-        // Everything still here is on the saved list. Nothing may be taken from the slots after this.
         filling = true;
         clearContent();
     }

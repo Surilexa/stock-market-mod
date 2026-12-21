@@ -28,7 +28,6 @@ class MoneyTest {
         assertNull(Money.parse(null));
     }
 
-    /** Rounding 1e-50000000 takes over 20 seconds, so one player could have frozen the whole server by typing it. */
     @Test
     void hugeExponentsCantFreezeTheServer() {
         for (String typed : List.of("1e-50000000", "1e999999999", "$1e-50000000", "$1e999999999")) {

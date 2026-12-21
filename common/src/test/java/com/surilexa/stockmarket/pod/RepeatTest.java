@@ -46,7 +46,6 @@ class RepeatTest {
 
     @Test
     void aSeasonEndsBeforeTheOneAfterItStarts() {
-        // 30 days from January 25 would be past February's start on the 22nd, so it ends on the last close before that.
         next(Repeat.MONTH, "2026-12-21T09:30", "2027-01-20T16:00", "2027-01-22T16:00", false, "2027-02-22T09:30", "2027-03-19T16:00");
         next(Repeat.MONTH, "2027-01-21T09:30", "2027-02-21T09:30", "2027-02-21T09:30", true, "2027-02-21T09:30", "2027-03-21T09:30");
     }

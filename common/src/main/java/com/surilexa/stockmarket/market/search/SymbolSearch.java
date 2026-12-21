@@ -16,7 +16,6 @@ import java.util.Set;
  * so it can be unit tested.
  */
 public final class SymbolSearch {
-    /** Best score per tier. Higher tiers always beat lower ones, except for the small popularity bonus. */
     static final int EXACT_SYMBOL = 1000;
     static final int ALIAS = 980;
     static final int EXACT_NAME = 950;
@@ -25,16 +24,13 @@ public final class SymbolSearch {
     static final int NAME_WORD = 700;
     static final int SYMBOL_PREFIX = 650;
     static final int WORD_PREFIX = 600;
-    /** Every typed word starts a word of the name ("bank amer" for Bank of America). */
     static final int ALL_WORDS = 580;
     static final int FUZZY = 500;
     static final int MIN_SCORE = 380;
 
-    /** Words people add to a search that aren't part of the company's name ("nvidia stock"). */
     private static final Set<String> QUERY_NOISE = new HashSet<>(Arrays.asList(
             "stock", "stocks", "share", "shares", "price", "prices", "ticker", "symbol", "company", "inc", "corp",
             "corporation", "co", "ltd", "plc", "llc", "the"));
-    /** Small words that don't need to match on their own when comparing word by word. */
     private static final Set<String> SMALL_WORDS = new HashSet<>(Arrays.asList("of", "and", "the", "a", "an", "de", "for"));
 
     private static final Set<String> NAME_ENDINGS = new HashSet<>(Arrays.asList(
@@ -43,7 +39,6 @@ public final class SymbolSearch {
             "sponsored", "new", "the", "com", "trust", "etf", "shares", "common", "stock", "ordinary"));
 
     public record Match(SymbolInfo info, int score) {
-        /** True when the user almost certainly meant this stock (typed its ticker, name or a known nickname). */
         public boolean exact() {
             return score >= EXACT_NAME;
         }
@@ -51,7 +46,6 @@ public final class SymbolSearch {
 
     public record Group(String term, List<Match> matches) {}
 
-    /** A prepared list of stocks. Build once and reuse for many searches. */
     public static final class Index {
         private final List<Entry> entries;
 
@@ -93,9 +87,6 @@ public final class SymbolSearch {
 
     private SymbolSearch() {}
 
-    // ------------------------------------------------------------------------------ normalizing
-
-    /** Lowercase, an ampersand becomes "and", other punctuation becomes spaces, spaces collapsed. */
     public static String normalize(String s) {
         if (s == null) return "";
         String lower = s.toLowerCase(Locale.ROOT).replace("&", " and ").replace("'", "");
@@ -114,7 +105,6 @@ public final class SymbolSearch {
         return out.toString().trim();
     }
 
-    /** "NVIDIA CORP" becomes "nvidia", "Alphabet Inc-Cl A" becomes "alphabet", "The Walt Disney Co" becomes "walt disney". */
     public static String cleanName(String name) {
         List<String> words = new ArrayList<>(Arrays.asList(normalize(name).split(" ")));
         words.removeIf(String::isEmpty);
@@ -123,9 +113,6 @@ public final class SymbolSearch {
         return String.join(" ", words);
     }
 
-    // -------------------------------------------------------------------------------- searching
-
-    /** Searches for one company. Returns a single group holding the best matches, best first. */
     public static List<Group> search(Index index, String query, int limit) {
         String term = normalize(query);
         List<Group> groups = new ArrayList<>();
@@ -133,14 +120,12 @@ public final class SymbolSearch {
         return groups;
     }
 
-    /** "nvidia stock" becomes "nvidia", "the home depot inc" becomes "home depot". */
     static String withoutNoise(String q) {
         List<String> words = new ArrayList<>(Arrays.asList(q.split(" ")));
         words.removeIf(w -> w.isEmpty() || QUERY_NOISE.contains(w));
         return words.isEmpty() ? q : String.join(" ", words);
     }
 
-    /** The best matches for one company, best first. Weak matches far behind the leader are dropped. */
     public static List<Match> best(Index index, String term, int limit) {
         String q = normalize(term);
         List<Match> matches = new ArrayList<>();
@@ -153,7 +138,6 @@ public final class SymbolSearch {
                 .thenComparing(m -> m.info().symbol().length())
                 .thenComparing(m -> m.info().symbol()));
         if (!matches.isEmpty()) {
-            // Keep close misspellings even behind an exact ticker ("aple" is a ticker, but Apple is likely meant).
             int cutoff = Math.min(matches.get(0).score() - 300, FUZZY - 70);
             matches.removeIf(m -> m.score() < cutoff);
         }
@@ -162,7 +146,6 @@ public final class SymbolSearch {
 
     static int score(Entry e, String q) {
         int base = baseScore(e, q);
-        // Also try without words that aren't part of a name, like "stock" or "inc".
         String plain = withoutNoise(q);
         if (!plain.equals(q)) base = Math.max(base, baseScore(e, plain));
         if (base <= 0) return 0;
@@ -185,7 +168,6 @@ public final class SymbolSearch {
         if (e.clean.equals(q) || e.cleanJoined.equals(joined)) return EXACT_NAME;
         if (e.clean.startsWith(q + " ")) return NAME_WORDS_PREFIX;
         if (q.length() >= 3 && e.clean.startsWith(q)) return NAME_PREFIX;
-        // "jp morgan" for JPMorgan Chase, "coca cola" for Coca-Cola.
         if (!oneWord && joined.length() >= 5 && e.cleanJoined.startsWith(joined)) return NAME_PREFIX - 10;
         if (oneWord && q.length() >= 3) {
             for (String w : e.words) if (w.equals(q)) return NAME_WORD;
@@ -194,9 +176,7 @@ public final class SymbolSearch {
         if (oneWord && q.length() >= 3) {
             for (String w : e.words) if (w.startsWith(q)) return WORD_PREFIX;
         }
-        // Several words: each one has to start a word of the name, or be a close misspelling of one.
         if (!oneWord) return wordByWord(e, q);
-        // Typos in a single word.
         if (q.length() >= 4) {
             int max = q.length() <= 5 ? 1 : q.length() <= 8 ? 2 : 3;
             int best = Integer.MAX_VALUE;
@@ -212,11 +192,6 @@ public final class SymbolSearch {
         return 0;
     }
 
-    /**
-     * Compares a query of several words with a name word by word, in any order. Each typed word must
-     * start a different word of the name ("bank amer"), or be a close misspelling of one ("bank of
-     * amercia"). Small words like "of" may be left out of either. Returns 0 when it isn't a match.
-     */
     private static int wordByWord(Entry e, String q) {
         List<String> typed = new ArrayList<>(Arrays.asList(q.split(" ")));
         typed.removeIf(w -> w.isEmpty() || SMALL_WORDS.contains(w));
@@ -235,7 +210,6 @@ public final class SymbolSearch {
                 } else if (w.length() >= 4) {
                     int max = w.length() <= 5 ? 1 : 2;
                     d = distance(w, nameWord, max);
-                    // A misspelled start of a longer word ("amer" for "american") counts too.
                     if (d > max && nameWord.length() > w.length()) d = distance(w, nameWord.substring(0, w.length()), max);
                     if (d > max) continue;
                 } else {
@@ -256,7 +230,6 @@ public final class SymbolSearch {
         return s >= MIN_SCORE ? s : 0;
     }
 
-    /** Edit distance counting a swap of two neighbouring letters as one edit. Returns max+1 once it is over max. */
     static int distance(String a, String b, int max) {
         if (Math.abs(a.length() - b.length()) > max) return max + 1;
         int n = a.length();

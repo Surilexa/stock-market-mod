@@ -3,6 +3,7 @@ package com.surilexa.stockmarket.account;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.reflect.TypeToken;
+import com.surilexa.stockmarket.SafeFiles;
 import com.surilexa.stockmarket.StockMarket;
 import com.surilexa.stockmarket.config.StockConfig;
 import com.surilexa.stockmarket.pod.Pods;
@@ -35,7 +36,6 @@ public final class AccountStore {
 
     private final Path dir;
     private final Map<UUID, Account> accounts = new HashMap<>();
-    /** Net worth over time, in its own file because it grows with every day played. */
     private final Map<UUID, WorthHistory> worth = new HashMap<>();
     private boolean worthDirty;
     private Pods pods = new Pods();
@@ -108,18 +108,15 @@ public final class AccountStore {
         return pods;
     }
 
-    /** Call after changing anything about a pod, so it's saved. */
     public void markPodsChanged() {
         podsDirty = true;
     }
 
-    /** Call after changing a season account: it's saved, and the player gets their portfolio again. */
     public void markSeasonChanged(UUID id) {
         podsDirty = true;
         changedSinceSync.add(id);
     }
 
-    /** Returns and clears the players whose portfolio changed since the last call. */
     public Set<UUID> drainChanged() {
         Set<UUID> copy = Set.copyOf(changedSinceSync);
         changedSinceSync.clear();
@@ -135,17 +132,13 @@ public final class AccountStore {
         markChanged(id);
     }
 
-    /** Notes a player's net worth now, for their portfolio chart. */
     public void recordWorth(UUID id, long now, java.math.BigDecimal netWorth) {
         worthDirty |= worth.computeIfAbsent(id, k -> new WorthHistory()).record(now, netWorth.doubleValue());
     }
 
-    /** A player's net worth over time, or an empty history. */
     public WorthHistory worth(UUID id) {
         return worth.getOrDefault(id, new WorthHistory());
     }
-
-    // -------------------------------------------------------------------------------- persistence
 
     private Path worthFile() {
         return dir.resolve("net-worth.json");
@@ -193,7 +186,6 @@ public final class AccountStore {
         try {
             Files.copy(file, dir.resolve(file.getFileName() + ".corrupt-" + System.currentTimeMillis()));
         } catch (IOException ignored) {
-            // nothing more to do
         }
     }
 
@@ -218,7 +210,6 @@ public final class AccountStore {
         }
     }
 
-    /** Saves in the background if anything changed. Call from the server thread. */
     public void saveIfDirty() {
         saveWorth();
         savePods();
@@ -250,12 +241,18 @@ public final class AccountStore {
         io.execute(() -> write(file(), json));
     }
 
+    static final int BACKUP_DAYS = 7;
+
     private void write(Path file, String json) {
         try {
-            Files.createDirectories(dir);
-            Path tmp = dir.resolve(file.getFileName() + ".tmp");
-            Files.writeString(tmp, json, StandardCharsets.UTF_8);
-            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            if (file.equals(file()) || file.equals(podsFile())) {
+                SafeFiles.backupDaily(file, dir.resolve("backups"), java.time.LocalDate.now(), BACKUP_DAYS);
+            }
+        } catch (IOException e) {
+            StockMarket.LOG.warn("Could not make a backup copy of {}", file, e);
+        }
+        try {
+            SafeFiles.write(file, json);
         } catch (IOException e) {
             StockMarket.LOG.error("Could not save {}", file, e);
         }
@@ -263,14 +260,16 @@ public final class AccountStore {
 
     private static final String LOG_COLUMNS = "time,player,uuid,action,symbol,shares,price,total,cash_after";
 
-    /** Appends one line to the trade log, {@code trades.csv}. */
     public void logTrade(String line) {
-        log("trades.csv", LOG_COLUMNS, line);
+        log(logName("trades", java.time.YearMonth.now()), LOG_COLUMNS, line);
     }
 
-    /** Appends one line to the log of trades in season accounts, {@code season-trades.csv}. It starts with the pod's name. */
     public void logSeasonTrade(String line) {
-        log("season-trades.csv", "pod," + LOG_COLUMNS, line);
+        log(logName("season-trades", java.time.YearMonth.now()), "pod," + LOG_COLUMNS, line);
+    }
+
+    static String logName(String kind, java.time.YearMonth month) {
+        return kind + "-" + month + ".csv";
     }
 
     private void log(String name, String columns, String line) {

@@ -58,7 +58,6 @@ public final class AlpacaProvider implements MarketDataProvider {
                 throw new ProviderException("Unexpected snapshot response");
             }
             JsonObject root = json.getAsJsonObject();
-            // Older responses nest snapshots under "snapshots"; current ones key by symbol at the top level.
             if (root.has("snapshots") && root.get("snapshots").isJsonObject()) {
                 root = root.getAsJsonObject("snapshots");
             }
@@ -86,7 +85,6 @@ public final class AlpacaProvider implements MarketDataProvider {
             try {
                 time = Instant.parse(trade.get("t").getAsString()).toEpochMilli();
             } catch (DateTimeParseException ignored) {
-                // keep "now"
             }
         }
         double open = daily != null ? FinnhubProvider.num(daily, "o") : 0;
@@ -103,14 +101,9 @@ public final class AlpacaProvider implements MarketDataProvider {
         return new MarketStatus(open, open ? "regular" : closedSession(o, now), now);
     }
 
-    /**
-     * What the market is doing while the regular session is off. Alpaca doesn't say whether
-     * extended hours are on, so that's worked out from the clock and the next open, which is later
-     * than today on a holiday morning.
-     */
     static String closedSession(JsonObject clock, long now) {
         String session = MarketHours.session(now);
-        if (session.equals("regular")) return "closed"; // a holiday, or an early close
+        if (session.equals("regular")) return "closed";
         if (session.equals("pre-market") && clock.has("next_open") && !clock.get("next_open").isJsonNull()
                 && !clock.get("next_open").getAsString().startsWith(MarketHours.dateOf(now))) {
             return "closed";
@@ -118,7 +111,6 @@ public final class AlpacaProvider implements MarketDataProvider {
         return session;
     }
 
-    /** How easy each stock's shares are to borrow: true for hard to borrow. Stocks Alpaca doesn't rate are left out. */
     public Map<String, Boolean> fetchBorrowStatus() throws ProviderException {
         JsonElement json = Http.getJson(TRADING_BASE + "/assets?status=active&asset_class=us_equity", headers());
         if (!json.isJsonArray()) throw new ProviderException("Unexpected asset list response");
@@ -153,22 +145,12 @@ public final class AlpacaProvider implements MarketDataProvider {
         return out;
     }
 
-    /** One price bar: start time in epoch seconds and closing price. */
     public record Bar(long time, double close) {}
 
-    /**
-     * Historical bars for one symbol from {@code start} to now, oldest first. {@code timeframe} is
-     * Alpaca's format, for example "5Min", "1Hour" or "1Day".
-     */
     public List<Bar> fetchBars(String symbol, String timeframe, Instant start) throws ProviderException {
         return fetchBars(List.of(symbol), timeframe, start).getOrDefault(symbol, List.of());
     }
 
-    /**
-     * Historical bars for many symbols in one go, oldest first for each. Alpaca's page limit counts
-     * bars across all the symbols, so this follows the pages. Symbols with no trades in the range
-     * are left out.
-     */
     public Map<String, List<Bar>> fetchBars(Collection<String> symbols, String timeframe, Instant start) throws ProviderException {
         Map<String, List<Bar>> out = new LinkedHashMap<>();
         if (symbols.isEmpty()) return out;
@@ -192,7 +174,6 @@ public final class AlpacaProvider implements MarketDataProvider {
         return out;
     }
 
-    /** Adds the bars in a response's {@code "bars"} object (symbol to list of bars) to {@code out}. */
     static void parseBars(JsonObject bars, Map<String, List<Bar>> out) {
         for (Map.Entry<String, JsonElement> entry : bars.entrySet()) {
             if (!entry.getValue().isJsonArray()) continue;
@@ -205,23 +186,15 @@ public final class AlpacaProvider implements MarketDataProvider {
                     double c = FinnhubProvider.num(b, "c");
                     if (c > 0) list.add(new Bar(t, c));
                 } catch (RuntimeException ignored) {
-                    // skip a malformed bar
                 }
             }
         }
     }
 
-    /** One day's trading: start time in epoch seconds, prices and shares traded. */
     public record DayBar(long time, double high, double low, double close, double volume) {}
 
-    /** Set once Alpaca refuses whole-market data, so it isn't asked for again every time. */
     private volatile boolean wholeMarketRefused;
 
-    /**
-     * One bar a day from {@code start}, oldest first, with volume from every US exchange. Free
-     * accounts can read those up to 15 minutes ago. If Alpaca refuses, the bars come from the
-     * configured feed with volume 0, since the free IEX feed only sees a few percent of all trades.
-     */
     public List<DayBar> fetchDailyBars(String symbol, Instant start) throws ProviderException {
         if (!wholeMarketRefused) {
             try {
@@ -251,13 +224,11 @@ public final class AlpacaProvider implements MarketDataProvider {
                 out.add(new DayBar(Instant.parse(b.get("t").getAsString()).getEpochSecond(), FinnhubProvider.num(b, "h"),
                         FinnhubProvider.num(b, "l"), FinnhubProvider.num(b, "c"), volume ? FinnhubProvider.num(b, "v") : 0));
             } catch (RuntimeException ignored) {
-                // skip a malformed bar
             }
         }
         return out;
     }
 
-    /** Cash dividends and splits for these stocks, by the date they're processed. */
     public List<CorporateAction> fetchCorporateActions(Collection<String> symbols, LocalDate start, LocalDate end)
             throws ProviderException {
         Map<String, CorporateAction> out = new LinkedHashMap<>();
@@ -278,7 +249,6 @@ public final class AlpacaProvider implements MarketDataProvider {
         return List.copyOf(out.values());
     }
 
-    /** Adds the dividends and splits in a response's {@code "corporate_actions"} object to {@code out}, by key. */
     static void parseCorporateActions(JsonObject groups, Map<String, CorporateAction> out) {
         for (String group : List.of("cash_dividends", "stock_dividends", "forward_splits", "reverse_splits")) {
             JsonElement list = groups.get(group);
@@ -295,21 +265,23 @@ public final class AlpacaProvider implements MarketDataProvider {
                         a = new CorporateAction(o.get("symbol").getAsString(), CorporateAction.Kind.DIVIDEND, o.get("ex_date").getAsString(),
                                 o.get("rate").getAsBigDecimal(), o.has("special") && o.get("special").getAsBoolean());
                     } else {
-                        // A stock dividend of 5% gives 1.05 shares for each one held, like a small split.
                         BigDecimal rate = group.equals("stock_dividends") ? o.get("rate").getAsBigDecimal()
                                 : o.get("new_rate").getAsBigDecimal().divide(o.get("old_rate").getAsBigDecimal(), MathContext.DECIMAL64);
                         a = new CorporateAction(o.get("symbol").getAsString(), CorporateAction.Kind.SPLIT, o.get("ex_date").getAsString(),
                                 rate, false);
                     }
                     if (!a.valid()) continue;
-                    // Two different payments on one day are paid together; the same one listed twice is paid once.
                     out.merge(a.key(), a, (x, y) -> x.isSplit() || x.rate().compareTo(y.rate()) == 0 ? x
                             : new CorporateAction(x.symbol(), x.kind(), x.exDate(), x.rate().add(y.rate()), x.special()));
                 } catch (RuntimeException ignored) {
-                    // skip a record with missing fields
                 }
             }
         }
+    }
+
+    public static void check(String keyId, String secret) throws ProviderException {
+        JsonElement json = Http.getJson(TRADING_BASE + "/clock", Map.of("APCA-API-KEY-ID", keyId, "APCA-API-SECRET-KEY", secret));
+        if (!json.isJsonObject() || !json.getAsJsonObject().has("is_open")) throw new ProviderException("unexpected answer");
     }
 
     private static Map<String, String> headers() {

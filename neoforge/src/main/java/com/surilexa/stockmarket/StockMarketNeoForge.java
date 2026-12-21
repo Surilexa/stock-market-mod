@@ -50,7 +50,7 @@ public class StockMarketNeoForge {
     }
 
     private static void registerPayloads(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar("12");
+        PayloadRegistrar registrar = event.registrar("13");
         registrar.playToClient(Payloads.MarketSnapshot.TYPE, Payloads.MarketSnapshot.CODEC);
         registrar.playToClient(Payloads.Portfolio.TYPE, Payloads.Portfolio.CODEC);
         registrar.playToClient(Payloads.TradeFeedback.TYPE, Payloads.TradeFeedback.CODEC);
@@ -62,6 +62,7 @@ public class StockMarketNeoForge {
         registrar.playToClient(Payloads.Leaderboard.TYPE, Payloads.Leaderboard.CODEC);
         registrar.playToClient(Payloads.KeyStats.TYPE, Payloads.KeyStats.CODEC);
         registrar.playToClient(Payloads.WorthData.TYPE, Payloads.WorthData.CODEC);
+        registrar.playToClient(Payloads.SetupStatus.TYPE, Payloads.SetupStatus.CODEC);
         registrar.playToClient(PodPayloads.PodsData.TYPE, PodPayloads.PodsData.CODEC);
         registrar.playToClient(PodPayloads.PodPlayers.TYPE, PodPayloads.PodPlayers.CODEC);
         registrar.playToServer(Payloads.NewsRequest.TYPE, Payloads.NewsRequest.CODEC,
@@ -72,7 +73,6 @@ public class StockMarketNeoForge {
                 (p, ctx) -> MarketSync.handleChart((ServerPlayer) ctx.player(), p));
         registrar.playToServer(Payloads.LookupRequest.TYPE, Payloads.LookupRequest.CODEC,
                 (p, ctx) -> MarketSync.handleLookup((ServerPlayer) ctx.player(), p));
-        // Handlers run on the server thread by default.
         registrar.playToServer(Payloads.TradeRequest.TYPE, Payloads.TradeRequest.CODEC,
                 (p, ctx) -> MarketSync.handleTrade((ServerPlayer) ctx.player(), p));
         registrar.playToServer(Payloads.ExchangeRequest.TYPE, Payloads.ExchangeRequest.CODEC,
@@ -91,6 +91,10 @@ public class StockMarketNeoForge {
                 (p, ctx) -> MarketSync.handleStats((ServerPlayer) ctx.player(), p));
         registrar.playToServer(Payloads.WorthRequest.TYPE, Payloads.WorthRequest.CODEC,
                 (p, ctx) -> MarketSync.handleWorth((ServerPlayer) ctx.player()));
+        registrar.playToServer(Payloads.SetupRequest.TYPE, Payloads.SetupRequest.CODEC,
+                (p, ctx) -> com.surilexa.stockmarket.network.ServerSetup.handleRequest((ServerPlayer) ctx.player()));
+        registrar.playToServer(Payloads.SetupKeys.TYPE, Payloads.SetupKeys.CODEC,
+                (p, ctx) -> com.surilexa.stockmarket.network.ServerSetup.handleKeys((ServerPlayer) ctx.player(), p));
         registrar.playToServer(Payloads.AlertRequest.TYPE, Payloads.AlertRequest.CODEC,
                 (p, ctx) -> MarketSync.handleAlert((ServerPlayer) ctx.player(), p));
         registrar.playToServer(Payloads.RecurringRequest.TYPE, Payloads.RecurringRequest.CODEC,

@@ -15,30 +15,15 @@ import java.util.List;
  * price, at the market price at that moment. After a gap down that can be well under the stop, as
  * with a real broker. A trailing stop keeps its stop a set percent under the highest price seen
  * since it started, so the stop rises with the price and never falls.
- *
- * <p>Stops are orders like limit orders: they share the order list, the open-order limit and the
- * market-hours rules, and they hold their shares like limit sells so the shares can't be sold
- * twice. {@link LimitOrders#fill} sells them; {@link OrderService} checks prices and tells players.
  */
 public final class StopOrders {
-    /** {@link Account.Order#expiresAt} of a stop that lasts until it's cancelled. */
     public static final long NO_END = Long.MAX_VALUE;
-    /** The tightest trailing stop, in percent. */
     public static final BigDecimal MIN_TRAIL = BigDecimal.ONE;
     private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
     private static final long DAY_MS = 24 * 3_600_000L;
 
     private StopOrders() {}
 
-    /**
-     * Checks a new stop-loss and, if it's fine, adds it to the account and holds the shares it
-     * would sell.
-     *
-     * @param stop      sell once the price is at or under this
-     * @param price     the price now; the stop has to be under it
-     * @param start     when it starts watching: now, or the next open while the market is closed
-     * @param expiresAt when it ends, or {@link #NO_END} to last until it's cancelled
-     */
     public static LimitOrders.Placed place(Account account, String symbol, TradeAmount amount, BigDecimal stop, BigDecimal price,
                                            long now, long start, long expiresAt, StockConfig config) {
         if (!config.allowStopOrders) return LimitOrders.Placed.fail("Stop-loss orders are turned off on this server");
@@ -58,12 +43,6 @@ public final class StopOrders {
         return add(account, order, symbol, amount, now, start, expiresAt, config);
     }
 
-    /**
-     * Checks a new trailing stop and, if it's fine, adds it to the account and holds the shares it
-     * would sell. Its stop starts {@code percent} under {@code price} and rises with new highs.
-     *
-     * @param percent how far under the highest price to sell, like 10 for 10%
-     */
     public static LimitOrders.Placed placeTrailing(Account account, String symbol, TradeAmount amount, BigDecimal percent,
                                                    BigDecimal price, long now, long start, long expiresAt, StockConfig config) {
         if (!config.allowStopOrders) return LimitOrders.Placed.fail("Stop-loss orders are turned off on this server");
@@ -86,7 +65,6 @@ public final class StopOrders {
         return add(account, order, symbol, amount, now, start, expiresAt, config);
     }
 
-    /** The checks every stop shares; adds the order if they pass. */
     private static LimitOrders.Placed add(Account account, Account.Order order, String symbol, TradeAmount amount, long now,
                                           long start, long expiresAt, StockConfig config) {
         long from = Math.max(now, start);
@@ -134,16 +112,11 @@ public final class StopOrders {
         return new LimitOrders.Placed(TradeResult.ok("Placed " + noun(order) + " #" + order.id + ": " + describe(order)), order);
     }
 
-    /** True when a stop should sell at {@code price}: the price is at or under its stop. */
     public static boolean fires(Account.Order order, BigDecimal price) {
         return order.isStop() && order.stopPrice != null && price != null && price.signum() > 0
                 && price.compareTo(order.stopPrice) <= 0;
     }
 
-    /**
-     * Moves a trailing stop up after a new high, so it stays its percent under the highest price
-     * seen. It never moves down. Returns true if the stop moved.
-     */
     public static boolean raiseTrail(Account.Order order, BigDecimal price) {
         if (order.type != Account.OrderType.TRAILING_STOP || price == null || price.signum() <= 0) return false;
         if (order.highWater != null && price.compareTo(order.highWater) <= 0) return false;
@@ -154,12 +127,10 @@ public final class StopOrders {
         return true;
     }
 
-    /** The stop {@code percent} under {@code high}, rounded like a price. */
     public static BigDecimal trailStop(BigDecimal high, BigDecimal percent) {
         return LimitOrders.roundPrice(high.multiply(HUNDRED.subtract(percent)).divide(HUNDRED, 8, RoundingMode.HALF_UP));
     }
 
-    /** Removes and returns the stops on stocks the account doesn't own any more. */
     public static List<Account.Order> endUnowned(Account account) {
         List<Account.Order> ended = new ArrayList<>();
         for (Iterator<Account.Order> it = account.orders.iterator(); it.hasNext(); ) {
@@ -174,7 +145,6 @@ public final class StopOrders {
         return ended;
     }
 
-    /** "sell 10 AAPL if it falls to $165.00", "sell 5 NVDA if it falls 10% from its high (stop now $108.00)". */
     public static String describe(Account.Order o) {
         String what = "sell " + Money.shares(new BigDecimal(o.amount)) + " " + o.symbol;
         if (o.type == Account.OrderType.TRAILING_STOP) {
@@ -183,7 +153,6 @@ public final class StopOrders {
         return what + " if it falls to " + Money.usd(o.stopPrice);
     }
 
-    /** "Stop #14 sold 10 AAPL at $171.20 (stop was $172.00) for $1,712.00." */
     public static String firedMessage(Account.Order o, Ledger.Fill fill, BigDecimal price) {
         String stop = "stop was " + Money.usd(o.stopPrice);
         if (o.type == Account.OrderType.TRAILING_STOP && o.highWater != null) {
@@ -193,7 +162,6 @@ public final class StopOrders {
                 + Money.usd(price) + " (" + stop + ") for " + Money.usd(fill.total()) + ".";
     }
 
-    /** "stop" or "trailing stop", or "order" for a limit order: for messages like "Cancelled stop #14". */
     public static String noun(Account.Order o) {
         if (o.type == Account.OrderType.STOP) return "stop";
         if (o.type == Account.OrderType.TRAILING_STOP) return "trailing stop";
@@ -204,12 +172,10 @@ public final class StopOrders {
         return s.isEmpty() ? s : Character.toUpperCase(s.charAt(0)) + s.substring(1);
     }
 
-    /** "10%", "7.5%". */
     public static String percent(BigDecimal pct) {
         return pct.stripTrailingZeros().toPlainString() + "%";
     }
 
-    /** How far {@code stop} is under {@code price}, in percent of the price. */
     public static double percentBelow(BigDecimal price, BigDecimal stop) {
         if (price == null || price.signum() <= 0 || stop == null) return 0;
         return price.subtract(stop).multiply(HUNDRED).divide(price, 4, RoundingMode.HALF_UP).doubleValue();

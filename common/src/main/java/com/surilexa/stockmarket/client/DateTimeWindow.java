@@ -36,7 +36,6 @@ final class DateTimeWindow extends FloatingWindow {
     private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.US);
     private static final DateTimeFormatter NEW_YORK = DateTimeFormatter.ofPattern("EEE, MMM d, h:mm a", Locale.US).withZone(MarketHours.NEW_YORK);
 
-    /** A clickable area drawn this frame. The mouse wheel over it runs {@code scroll} with 1 or -1, when it has one. */
     private record Hit(int x1, int y1, int x2, int y2, Runnable click, IntConsumer scroll) {
         boolean contains(double mx, double my) {
             return mx >= x1 && mx < x2 && my >= y1 && my < y2;
@@ -51,10 +50,6 @@ final class DateTimeWindow extends FloatingWindow {
     private int mouseX;
     private int mouseY;
 
-    /**
-     * @param time   the time that's picked now, in epoch millis
-     * @param change called with every new pick
-     */
     DateTimeWindow(String title, LongSupplier time, LongConsumer change, int x, int y) {
         super(x, y, WIDTH, HEIGHT, WIDTH, HEIGHT, false);
         this.title = title;
@@ -81,10 +76,6 @@ final class DateTimeWindow extends FloatingWindow {
         pick(at.toInstant().toEpochMilli());
     }
 
-    /**
-     * The market's open or close on the picked day. Far from New York those can fall on the day
-     * before or after there, so this looks for the one that's on the picked day here.
-     */
     private void pickMarket(boolean open) {
         LocalDate day = picked().toLocalDate();
         for (int i = -1; i <= 1; i++) {
@@ -105,7 +96,6 @@ final class DateTimeWindow extends FloatingWindow {
         ZonedDateTime at = picked();
         LocalDate today = LocalDate.now();
 
-        // The month, with arrows to the ones before and after it.
         int y = cy;
         boolean past = !month.isAfter(YearMonth.from(today));
         button(g, font, cx, y, 14, "<", past ? null : () -> month = month.minusMonths(1), null, false);
@@ -139,7 +129,6 @@ final class DateTimeWindow extends FloatingWindow {
         }
         y += 6 * CELL_H + 5;
 
-        // The time. Clicks move the minutes to the next multiple of five; the wheel moves them one at a time.
         IntConsumer hours = by -> pick(time.getAsLong() + by * HOUR);
         IntConsumer minutes = by -> pick(time.getAsLong() + by * MINUTE);
         int minute = at.getMinute();
@@ -170,7 +159,6 @@ final class DateTimeWindow extends FloatingWindow {
         button(g, font, cx + cw - 50, y, 50, "Done", this::close, null, true);
     }
 
-    /** What the market is doing at that time. Holidays aren't known. */
     private static String market(long ms) {
         String date = MarketHours.dateOf(ms);
         if (ms == MarketHours.closeOn(date) && !MarketHours.session(ms).equals("closed")) return "The market closes then";
@@ -182,7 +170,6 @@ final class DateTimeWindow extends FloatingWindow {
         };
     }
 
-    /** "- 9 +", where the wheel works on all of it. Returns where it ends. */
     private int number(GuiGraphicsExtractor g, Font font, int x, int y, String value, Runnable less, Runnable more, IntConsumer scroll) {
         button(g, font, x, y, 12, "-", less, scroll, false);
         g.fill(x + 12, y, x + 32, y + BUTTON_H, Theme.FIELD);
@@ -220,7 +207,6 @@ final class DateTimeWindow extends FloatingWindow {
         return false;
     }
 
-    /** Over the hour or minute the wheel changes it; anywhere else it turns the month. */
     @Override
     protected void contentScrolled(double amount) {
         int by = (int) Math.signum(amount);

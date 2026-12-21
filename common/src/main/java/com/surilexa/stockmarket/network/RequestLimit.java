@@ -20,7 +20,6 @@ final class RequestLimit {
         this.perSecond = perSecond;
     }
 
-    /** Takes {@code cost} out of the player's budget, or returns false when there isn't enough left. */
     boolean allow(UUID player, double cost, long now) {
         Budget b = budgets.get(player);
         double left = b == null ? most : Math.min(most, b.left + Math.max(0, now - b.at) / 1000.0 * perSecond);

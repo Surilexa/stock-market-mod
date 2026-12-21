@@ -13,7 +13,6 @@ import java.math.RoundingMode;
 public final class Ledger {
     private Ledger() {}
 
-    /** A completed (or refused) order. {@code total} is cash paid for a buy, or received for a sell. */
     public record Fill(TradeResult result, BigDecimal shares, BigDecimal total) {
         static Fill fail(String message) {
             return new Fill(TradeResult.fail(message), BigDecimal.ZERO, BigDecimal.ZERO);
@@ -24,15 +23,10 @@ public final class Ledger {
         }
     }
 
-    /**
-     * Applies a buy to {@code account} at {@code price}. Pure bookkeeping, no game state. Cash held
-     * for open limit orders can't be spent.
-     */
     public static Fill fillBuy(Account account, String symbol, TradeAmount amount, BigDecimal price, StockConfig config) {
         return fillBuy(account, symbol, amount, price, config, account.availableCash());
     }
 
-    /** {@link #fillBuy} with the cash it may use given: a filling limit order may use what it held. */
     static Fill fillBuy(Account account, String symbol, TradeAmount amount, BigDecimal price, StockConfig config,
                         BigDecimal available) {
         Account.ShortPosition owed = account.shorts.get(symbol);
@@ -56,7 +50,6 @@ public final class Ledger {
                     ? "That isn't enough to buy any " + symbol
                     : "That isn't enough for one whole share of " + symbol + " at " + Money.usd(price));
         }
-        // Round cost up so fractional trades can't be used to mint pennies.
         BigDecimal cost = Money.cash(shares.multiply(price), RoundingMode.CEILING);
         BigDecimal total = cost.add(fee);
         if (total.compareTo(available) > 0) {
@@ -74,15 +67,10 @@ public final class Ledger {
                 + " for " + Money.usd(total) + feeNote(fee) + ". Cash: " + Money.usd(account.cash)), shares, total);
     }
 
-    /**
-     * Applies a sell to {@code account} at {@code price}. Pure bookkeeping, no game state. Shares
-     * held for open limit sell orders and stops can't be sold.
-     */
     public static Fill fillSell(Account account, String symbol, TradeAmount amount, BigDecimal price, StockConfig config) {
         return fillSell(account, symbol, amount, price, config, account.availableShares(symbol));
     }
 
-    /** {@link #fillSell} with the shares it may sell given: a filling order (limit or stop) may sell what it held. */
     static Fill fillSell(Account account, String symbol, TradeAmount amount, BigDecimal price, StockConfig config,
                          BigDecimal free) {
         Account.Position pos = account.positions.get(symbol);
@@ -118,7 +106,6 @@ public final class Ledger {
             return Fill.fail("The " + Money.usd(fee) + " fee is more than this sale and your cash combined");
         }
         CorporateActions.mark(account, symbol, System.currentTimeMillis());
-        // Average-cost accounting: remove the sold fraction of the cost basis.
         BigDecimal basisSold = pos.shares.compareTo(shares) == 0 ? pos.costBasis
                 : Money.cash(pos.costBasis.multiply(shares).divide(pos.shares, 10, RoundingMode.HALF_UP), RoundingMode.HALF_UP);
         BigDecimal profit = net.subtract(basisSold);
@@ -131,7 +118,6 @@ public final class Ledger {
                 + Money.usd(net) + feeNote(fee) + " (" + Money.signedUsd(profit) + "). Cash: " + Money.usd(account.cash)), shares, net);
     }
 
-    /** "You don't own any AAPL", with a hint for someone who is short it. */
     static String notOwned(Account account, String symbol) {
         Account.ShortPosition owed = account.shorts.get(symbol);
         return "You don't own any " + symbol + (owed == null ? "" : ". You're short " + Money.shares(owed.shares)

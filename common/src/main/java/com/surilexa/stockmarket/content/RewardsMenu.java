@@ -16,25 +16,19 @@ import net.minecraft.world.item.ItemStack;
 public class RewardsMenu extends AbstractContainerMenu {
     public static final int ROWS = 3;
     public static final int SIZE = ROWS * 9;
-    /** The button that moves everything into the player's inventory. */
     public static final int TAKE_ALL = 0;
 
-    /** The rewards on the server. There can be more of them than slots. */
     public interface Source extends Container {
-        /** Puts the next rewards in once every slot is empty. True if there were any. */
         boolean refill();
 
-        /** How many stacks wait behind the ones in the slots. */
         int more();
 
-        /** The player closed the inventory. */
         void closed(Player player);
     }
 
     private final Container rewards;
     private final DataSlot more = DataSlot.standalone();
 
-    /** On the client, which gets the items from the server. */
     public RewardsMenu(int id, Inventory inventory) {
         this(id, inventory, new SimpleContainer(SIZE));
     }
@@ -63,12 +57,10 @@ public class RewardsMenu extends AbstractContainerMenu {
         return rewards.isEmpty();
     }
 
-    /** How many stacks wait behind the ones in the slots. */
     public int more() {
         return more.get();
     }
 
-    /** Shift-click: from the rewards into the inventory, never the other way. */
     @Override
     public ItemStack quickMoveStack(Player player, int index) {
         if (index < 0 || index >= SIZE) return ItemStack.EMPTY;
@@ -91,7 +83,6 @@ public class RewardsMenu extends AbstractContainerMenu {
         return true;
     }
 
-    /** Runs every tick on the server, after any click is done. */
     @Override
     public void broadcastChanges() {
         if (rewards instanceof Source source) {

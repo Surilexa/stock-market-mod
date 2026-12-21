@@ -37,10 +37,8 @@ import java.util.function.BiFunction;
  */
 final class PodCommands {
     private static final long DAY = 24 * 3_600_000L;
-    /** A pod made with the command starts this much later, to leave time for invitations. */
     private static final long LEAD = DAY;
 
-    /** The player's pods by number, in a given state or any when null. */
     private static SuggestionProvider<CommandSourceStack> pods(Pod.State state) {
         return (ctx, builder) -> {
             ServerPlayer player = ctx.getSource().getPlayer();
@@ -50,7 +48,6 @@ final class PodCommands {
         };
     }
 
-    /** Pods the player can join now. */
     private static final SuggestionProvider<CommandSourceStack> JOINABLE = (ctx, builder) -> {
         ServerPlayer player = ctx.getSource().getPlayer();
         long now = System.currentTimeMillis();
@@ -100,7 +97,6 @@ final class PodCommands {
                         StockCommands.report(ctx.getSource(), PodService.claim(ctx.getSource().getPlayerOrException()))));
     }
 
-    /** /stock admin pod: every pod on the server, and cancelling one that went wrong. */
     static LiteralArgumentBuilder<CommandSourceStack> admin() {
         return Commands.literal("pod")
                 .then(Commands.literal("list").executes(ctx -> {
@@ -135,7 +131,6 @@ final class PodCommands {
         return (player, pod) -> PodService.invite(player, pod, StringArgumentType.getString(ctx, "player"));
     }
 
-    /** Does something with one of the player's pods, by number or name; without either, with their only one. */
     private static int withPod(CommandContext<CommandSourceStack> ctx, String text, BiFunction<ServerPlayer, Pod, TradeResult> action)
             throws CommandSyntaxException {
         ServerPlayer player = ctx.getSource().getPlayerOrException();
@@ -192,7 +187,6 @@ final class PodCommands {
         return mine.size();
     }
 
-    /** "#3 Winter Cup  4 players, starts Mon, Dec 21 at 9:30 AM New York time". */
     private static MutableComponent row(Pod p) {
         String when = switch (p.state) {
             case OPEN -> "starts " + MarketHours.describeNewYorkTime(p.settings.startsAt());

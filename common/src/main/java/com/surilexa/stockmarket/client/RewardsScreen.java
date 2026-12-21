@@ -14,7 +14,9 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.player.Inventory;
 
-/** The Rewards inventory, which looks like a chest. Closing it goes back to the Computer or the Phone. */
+/**
+ * The Rewards inventory, which looks like a chest. Closing it goes back to the Computer or the Phone.
+ */
 public class RewardsScreen extends AbstractContainerScreen<RewardsMenu> {
     private static final Identifier CHEST = Identifier.withDefaultNamespace("textures/gui/container/generic_54.png");
     private static final int TOP_H = 17 + RewardsMenu.ROWS * 18;
@@ -30,12 +32,10 @@ public class RewardsScreen extends AbstractContainerScreen<RewardsMenu> {
         back = open instanceof PhoneScreen || open instanceof ComputerScreen ? open : null;
     }
 
-    /** Asks the server to open it. */
     static void open() {
         Services.NETWORK.sendToServer(PodPayloads.PodAction.of(PodPayloads.Action.OPEN_REWARDS, ""));
     }
 
-    /** How many stacks are waiting, for the badge on its buttons. */
     static int waiting() {
         return ClientMarketData.pods() == null ? 0 : ClientMarketData.pods().parcels().size();
     }

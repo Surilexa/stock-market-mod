@@ -14,9 +14,10 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.phys.BlockHitResult;
 
-/** Trading desk: right-click to open the full split-screen market. Holds no items, so any number of players can share one. */
+/**
+ * Trading desk: right-click to open the full split-screen market. Holds no items, so any number of players can share one.
+ */
 public class ComputerBlock extends HorizontalDirectionalBlock {
-    /** Players are sent away from the screen past this distance, like a chest. */
     public static final double MAX_DISTANCE = 8.0;
 
     public ComputerBlock(Properties properties) {

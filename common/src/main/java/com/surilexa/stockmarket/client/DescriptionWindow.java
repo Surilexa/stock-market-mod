@@ -35,12 +35,10 @@ final class DescriptionWindow extends FloatingWindow {
         return "Description";
     }
 
-    /** True if this is about that form. */
     boolean isFor(PodDraft form) {
         return draft == form;
     }
 
-    /** True while typing goes into it. */
     boolean typing() {
         return box != null && box.isFocused();
     }
@@ -51,14 +49,13 @@ final class DescriptionWindow extends FloatingWindow {
 
     boolean keyPressed(KeyEvent event) {
         box.keyPressed(event);
-        return true; // nothing else on the screen should react while typing here
+        return true;
     }
 
     boolean charTyped(CharacterEvent event) {
         return box.charTyped(event);
     }
 
-    /** Lines are broken at the box's width, so it's made again when the window is resized. */
     private void build(int w, int h) {
         boolean focus = box == null || box.isFocused();
         boxW = w;

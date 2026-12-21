@@ -20,11 +20,6 @@ import java.util.Set;
  * same list to filter the board by sector. Read from {@code catalog.json} in the mod jar.
  */
 public final class Catalog {
-    /**
-     * @param name    short name shown on buttons, e.g. "Chips"
-     * @param about   one line saying what's in it
-     * @param symbols tickers, most popular first
-     */
     public record Sector(String name, String about, List<String> symbols) {
         public Sector {
             symbols = List.copyOf(symbols);
@@ -40,7 +35,6 @@ public final class Catalog {
         return SECTORS;
     }
 
-    /** Every symbol in the catalog once, in sector order. */
     public static List<String> symbols() {
         return SYMBOLS;
     }

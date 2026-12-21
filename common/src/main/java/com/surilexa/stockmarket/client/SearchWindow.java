@@ -28,11 +28,6 @@ public class SearchWindow extends FloatingWindow {
         this(results, onPick, "Click a stock to open it", x, y, 250);
     }
 
-    /**
-     * Results that do something else with the stock picked, like show its news.
-     *
-     * @param hint the line above the results, saying what a click does
-     */
     public SearchWindow(Payloads.SearchResults results, Consumer<String> onPick, String hint, int x, int y, int w) {
         super(x, y, w, 40, Math.min(180, w), 44, true);
         this.results = results;
@@ -42,7 +37,6 @@ public class SearchWindow extends FloatingWindow {
         this.h = Math.min(TITLE_H + 8 + 12 + lines.size() * ROW_H + 2, 220);
     }
 
-    /** Every match in the results, best first. */
     public static List<Payloads.SearchMatch> matches(Payloads.SearchResults results) {
         List<Payloads.SearchMatch> out = new ArrayList<>();
         for (Payloads.SearchGroup g : results.groups()) out.addAll(g.matches());
@@ -74,7 +68,6 @@ public class SearchWindow extends FloatingWindow {
             g.text(font, m.symbol(), cx + 2, ry + 2, Theme.ACCENT, false);
             if (SavedLists.isFavorite(m.symbol())) g.text(font, "\u2605", cx + 4 + font.width(m.symbol()), ry + 2, Theme.GOLD, false);
             String price = m.price() > 0 ? Money.usd(m.price()) : "";
-            // In a narrow window the name gets the room instead of the price.
             if (cw < 200) price = "";
             int nameX = cx + 46;
             int nameW = cw - 46 - font.width(price) - 6;

@@ -14,20 +14,12 @@ import java.util.List;
  * Every packet the mod sends, apart from those of the Competitions app in {@link PodPayloads}.
  * Server-to-client packets carry only display data; the server re-checks everything in
  * client-to-server requests before acting on them.
- *
- * <p>Requests that trade name the account the player saw on their screen ("" for the main one, or a
- * pod's number), so nothing happens in the wrong account when a season ends at that moment.
  */
 public final class Payloads {
-    /** Order kinds in {@link OrderRequest} and {@link OrderEntry}. */
     public static final int KIND_LIMIT = 0, KIND_STOP = 1, KIND_TRAILING_STOP = 2;
 
     private Payloads() {}
 
-    /**
-     * Writes a list, cut to {@code max} entries. Read it back with {@link #readList} and the same
-     * limit: an entry that's written but not read makes Minecraft disconnect the player.
-     */
     private static <T> void writeList(FriendlyByteBuf buf, List<T> list, int max, java.util.function.Consumer<T> write) {
         int n = Math.min(list.size(), max);
         buf.writeVarInt(n);
@@ -46,9 +38,6 @@ public final class Payloads {
         return new CustomPacketPayload.Type<>(Identifier.fromNamespaceAndPath(StockMarket.MOD_ID, path));
     }
 
-    // ------------------------------------------------------------------------- server -> client
-
-    /** One row of the price board. */
     public record QuoteEntry(String symbol, String name, double price, double previousClose, double open, double high,
                              double low, long timestamp) {
         static QuoteEntry read(FriendlyByteBuf buf) {
@@ -76,14 +65,8 @@ public final class Payloads {
         }
     }
 
-    /** Most rows one snapshot carries. */
     public static final int MAX_QUOTES = 500;
 
-    /**
-     * All tracked prices plus market status. Sent periodically while prices change.
-     *
-     * @param extendedHours whether pre-market or after-hours trading is on
-     */
     public record MarketSnapshot(boolean marketOpen, boolean extendedHours, String session, String provider,
                                  boolean live, String error, List<QuoteEntry> quotes) implements CustomPacketPayload {
         public static final Type<MarketSnapshot> TYPE = id("market_snapshot");
@@ -133,7 +116,6 @@ public final class Payloads {
         }
     }
 
-    /** Shares sold short and not bought back yet. {@code rate} is the yearly borrow fee in percent, {@code fees} what it cost so far. */
     public record ShortEntry(String symbol, String shares, String proceeds, double rate, String fees) {
         static ShortEntry read(FriendlyByteBuf buf) {
             return new ShortEntry(buf.readUtf(16), buf.readUtf(32), buf.readUtf(32), buf.readDouble(), buf.readUtf(32));
@@ -148,10 +130,6 @@ public final class Payloads {
         }
     }
 
-    /**
-     * An account the player can trade with. {@code id} is "" for the main account, or the pod's
-     * number for a season account, which also has an end time and the cash it started with.
-     */
     public record AccountEntry(String id, String name, long endsAt, String startCash) {
         static AccountEntry read(FriendlyByteBuf buf) {
             return new AccountEntry(buf.readUtf(16), buf.readUtf(64), buf.readLong(), buf.readUtf(32));
@@ -182,19 +160,6 @@ public final class Payloads {
         }
     }
 
-    /**
-     * One open order: a limit order, a stop-loss or a trailing stop. {@code startsAt} is after
-     * {@code placedAt} for an order placed while the market was closed.
-     *
-     * @param amount    shares ("10") or dollars ("$500"); stops always use shares
-     * @param limit     a limit order's price per share, buy at or below / sell at or above
-     * @param expiresAt when it ends, or {@link Long#MAX_VALUE} for a stop that lasts until cancelled
-     * @param held      cash (buys) or shares (sells and stops) set aside for it
-     * @param kind      {@link #KIND_LIMIT}, {@link #KIND_STOP} or {@link #KIND_TRAILING_STOP}
-     * @param stop      a stop's price: it sells once the price is at or under this; "" for limits
-     * @param trail     a trailing stop's distance under the high, in percent; "" otherwise
-     * @param high      the highest price a trailing stop has seen; "" otherwise
-     */
     public record OrderEntry(int id, String symbol, boolean buy, String amount, String limit, long placedAt, long startsAt,
                              long expiresAt, String held, int kind, String stop, String trail, String high) {
         static OrderEntry read(FriendlyByteBuf buf) {
@@ -219,12 +184,10 @@ public final class Payloads {
             buf.writeUtf(high, 32);
         }
 
-        /** True while the order waits for the market to open. */
         public boolean waiting(long now) {
             return now < startsAt;
         }
 
-        /** A stop-loss or a trailing stop. */
         public boolean isStop() {
             return kind == KIND_STOP || kind == KIND_TRAILING_STOP;
         }
@@ -233,13 +196,11 @@ public final class Payloads {
             return kind == KIND_TRAILING_STOP;
         }
 
-        /** True for a stop that lasts until it's cancelled. */
         public boolean noEnd() {
             return expiresAt == Long.MAX_VALUE;
         }
     }
 
-    /** A price alert: a price with the direction to wait for, or a percent move in one day ("" for the other). */
     public record AlertEntry(int id, String symbol, String price, boolean above, String percent) {
         static AlertEntry read(FriendlyByteBuf buf) {
             return new AlertEntry(buf.readVarInt(), buf.readUtf(16), buf.readUtf(32), buf.readBoolean(), buf.readUtf(32));
@@ -254,7 +215,6 @@ public final class Payloads {
         }
     }
 
-    /** A recurring buy. {@code schedule} is "daily", "mon" to "fri", or "month-N". */
     public record RecurringEntry(int id, String symbol, String dollars, String schedule, long nextAt) {
         static RecurringEntry read(FriendlyByteBuf buf) {
             return new RecurringEntry(buf.readVarInt(), buf.readUtf(16), buf.readUtf(32), buf.readUtf(16), buf.readLong());
@@ -269,27 +229,10 @@ public final class Payloads {
         }
     }
 
-    /** Most season accounts in {@link Portfolio#accounts}. */
     private static final int MAX_ACCOUNTS = 50;
     private static final int MAX_HOLDINGS = 1000;
     private static final int MAX_HISTORY = 64;
 
-    /**
-     * The cash, positions and orders in the account the receiving player is using. Amounts are
-     * decimal strings so no precision is lost.
-     *
-     * @param stopOrders      whether players may place stops
-     * @param maxStopDays     longest a stop may stay open, in days; 0 means until it's cancelled
-     * @param maxTrailPercent widest trailing stop, in percent
-     * @param dividends       all dividends received, in dollars (part of the realized profit)
-     * @param priceAlerts     whether players may set price alerts
-     * @param recurringBuys   whether players may set up recurring buys
-     * @param account         the account all of this is about
-     * @param accounts        every account the player can switch to, the main one first
-     * @param rules           what the account may do
-     * @param dayTradesLeft   day trades left under the day trade rule, or -1 when it doesn't apply
-     * @param borrowFees      all borrow fees paid, in dollars (taken out of the realized profit)
-     */
     public record Portfolio(String cash, String realizedProfit, boolean exchangeEnabled, String dollarsPerEmerald,
                             int emeraldsInInventory, boolean fractional, List<Holding> holdings,
                             List<Activity> history, boolean limitOrders, int maxOrderHours,
@@ -393,7 +336,6 @@ public final class Payloads {
         }
     }
 
-    /** Result of a request made from the trading screen. */
     public record TradeFeedback(boolean success, String message) implements CustomPacketPayload {
         public static final Type<TradeFeedback> TYPE = id("trade_feedback");
         public static final StreamCodec<FriendlyByteBuf, TradeFeedback> CODEC = CustomPacketPayload.codec(
@@ -409,12 +351,10 @@ public final class Payloads {
         }
     }
 
-    /** Today's price samples per symbol for the Computer's charts. Sent when new samples arrive. */
     public record PriceHistory(java.util.Map<String, float[]> points) implements CustomPacketPayload {
         public static final Type<PriceHistory> TYPE = id("price_history");
         public static final StreamCodec<FriendlyByteBuf, PriceHistory> CODEC = CustomPacketPayload.codec(
                 (p, buf) -> {
-                    // Never more than the reader accepts, or the rest of the packet would be left unread.
                     int n = Math.min(p.points.size(), MAX_QUOTES);
                     buf.writeVarInt(n);
                     var it = p.points.entrySet().iterator();
@@ -448,15 +388,11 @@ public final class Payloads {
         }
     }
 
-    /** One search result. {@code price} is 0 when the server has no price for it yet. */
     public record SearchMatch(String symbol, String name, double price, boolean exact) {}
 
-    /** The results for one company in a search. */
     public record SearchGroup(String term, List<SearchMatch> matches) {}
 
-    /** Answer to a {@link SearchRequest}: one group per company typed, in order. */
     public record SearchResults(String query, List<SearchGroup> groups) implements CustomPacketPayload {
-        /** Most matches one search shows. */
         public static final int MAX_MATCHES = 10;
         private static final int MAX_GROUPS = 8;
         public static final Type<SearchResults> TYPE = id("search_results");
@@ -482,7 +418,6 @@ public final class Payloads {
         }
     }
 
-    /** A price chart for one stock and range (0 = 1 day, 1 = 1 week, 2 = 1 month, 3 = 1 year). */
     public record ChartData(String symbol, int range, double baseline, long[] times, float[] values, String note)
             implements CustomPacketPayload {
         public static final int MAX_POINTS = 1000;
@@ -519,13 +454,6 @@ public final class Payloads {
         }
     }
 
-    /**
-     * Key numbers about a stock; 0 means unknown. {@code note} says what the server would need to
-     * fill in the rest, or "".
-     *
-     * @param borrowRate   what borrowing its shares costs a year, in percent
-     * @param hardToBorrow whether that's more than for most stocks
-     */
     public record KeyStats(String symbol, double marketCap, double pe, double yearHigh, double yearLow, double volume,
                            double averageVolume, double dividendYield, String note, double borrowRate, boolean hardToBorrow)
             implements CustomPacketPayload {
@@ -553,11 +481,6 @@ public final class Payloads {
         }
     }
 
-    /**
-     * An account's net worth over time: a point every half hour for about a week, and one a day for
-     * as long as it's there. Times are epoch seconds, oldest first. {@code account} is as in
-     * {@link AccountEntry}.
-     */
     public record WorthData(String account, long[] recentTimes, float[] recent, long[] dailyTimes, float[] daily)
             implements CustomPacketPayload {
         public static final int MAX_POINTS = 1000;
@@ -588,7 +511,6 @@ public final class Payloads {
         }
 
         private static void writePoints(FriendlyByteBuf buf, long[] times, float[] values) {
-            // The newest points, if there are ever too many.
             int from = Math.max(0, times.length - MAX_POINTS);
             buf.writeVarInt(times.length - from);
             for (int i = from; i < times.length; i++) {
@@ -610,13 +532,10 @@ public final class Payloads {
         }
     }
 
-    /** A news headline. {@code time} is epoch seconds; {@code url} is empty or an https link. */
     public record NewsItem(String headline, String source, String url, long time, String related, String summary) {}
 
-    /** A top gainer or loser of the day. */
     public record Mover(String symbol, String name, double price, double changePercent) {}
 
-    /** Headlines (for {@code symbol}, or the market when empty) and today's movers. */
     public record NewsData(String symbol, List<Mover> gainers, List<Mover> losers, String moversNote, List<NewsItem> items,
                            String error) implements CustomPacketPayload {
         private static final int MAX_ITEMS = 50;
@@ -667,7 +586,6 @@ public final class Payloads {
         }
     }
 
-    /** Tells the client to open a market screen. {@code pos} is the Computer's position, or null. */
     public record OpenScreen(int kind, java.util.Optional<net.minecraft.core.BlockPos> pos) implements CustomPacketPayload {
         public static final int PHONE = 0;
         public static final int COMPUTER = 1;
@@ -686,12 +604,8 @@ public final class Payloads {
         }
     }
 
-    // ------------------------------------------------------------------------- client -> server
-
-    /** What a {@link TradeRequest} does. The order is part of the packet, so only add to the end. */
     public enum Side { BUY, SELL, SHORT, COVER }
 
-    /** Buy, sell, sell short or cover. {@code amount} uses the same syntax as the command ("10", "$500", "all"). */
     public record TradeRequest(String account, String symbol, Side side, String amount) implements CustomPacketPayload {
         public static final Type<TradeRequest> TYPE = id("trade_request");
         public static final StreamCodec<FriendlyByteBuf, TradeRequest> CODEC = CustomPacketPayload.codec(
@@ -709,7 +623,6 @@ public final class Payloads {
         }
     }
 
-    /** Deposit or withdraw emeralds. {@code count} of -1 means as many as possible. */
     public record ExchangeRequest(boolean deposit, int count) implements CustomPacketPayload {
         public static final Type<ExchangeRequest> TYPE = id("exchange_request");
         public static final StreamCodec<FriendlyByteBuf, ExchangeRequest> CODEC = CustomPacketPayload.codec(
@@ -725,7 +638,6 @@ public final class Payloads {
         }
     }
 
-    /** Look up a symbol that isn't on the board yet, from the Computer's search box. */
     public record LookupRequest(String symbol) implements CustomPacketPayload {
         public static final Type<LookupRequest> TYPE = id("lookup_request");
         public static final StreamCodec<FriendlyByteBuf, LookupRequest> CODEC = CustomPacketPayload.codec(
@@ -737,7 +649,6 @@ public final class Payloads {
         }
     }
 
-    /** Search by ticker or company name, for example "nvidia" or "bank of america". */
     public record SearchRequest(String query) implements CustomPacketPayload {
         public static final Type<SearchRequest> TYPE = id("search_request");
         public static final StreamCodec<FriendlyByteBuf, SearchRequest> CODEC = CustomPacketPayload.codec(
@@ -749,7 +660,6 @@ public final class Payloads {
         }
     }
 
-    /** Ask for a chart. {@code range}: 0 = 1 day, 1 = 1 week, 2 = 1 month, 3 = 1 year. */
     public record ChartRequest(String symbol, int range) implements CustomPacketPayload {
         public static final Type<ChartRequest> TYPE = id("chart_request");
         public static final StreamCodec<FriendlyByteBuf, ChartRequest> CODEC = CustomPacketPayload.codec(
@@ -765,7 +675,6 @@ public final class Payloads {
         }
     }
 
-    /** Ask for headlines for one stock, or market headlines when {@code symbol} is empty. */
     public record NewsRequest(String symbol) implements CustomPacketPayload {
         public static final Type<NewsRequest> TYPE = id("news_request");
         public static final StreamCodec<FriendlyByteBuf, NewsRequest> CODEC = CustomPacketPayload.codec(
@@ -807,7 +716,6 @@ public final class Payloads {
         }
     }
 
-    /** Ask for a stock's key numbers. */
     public record StatsRequest(String symbol) implements CustomPacketPayload {
         public static final Type<StatsRequest> TYPE = id("stats_request");
         public static final StreamCodec<FriendlyByteBuf, StatsRequest> CODEC = CustomPacketPayload.codec(
@@ -819,7 +727,52 @@ public final class Payloads {
         }
     }
 
-    /** Ask for your own net worth over time. */
+    public record SetupRequest() implements CustomPacketPayload {
+        public static final Type<SetupRequest> TYPE = id("setup_request");
+        public static final SetupRequest INSTANCE = new SetupRequest();
+        public static final StreamCodec<FriendlyByteBuf, SetupRequest> CODEC = StreamCodec.unit(INSTANCE);
+
+        @Override
+        public Type<SetupRequest> type() {
+            return TYPE;
+        }
+    }
+
+    /** An admin's new key for "finnhub" or "alpaca". Empty removes it. Never sent back to any client. */
+    public record SetupKeys(String provider, String key, String secret) implements CustomPacketPayload {
+        public static final Type<SetupKeys> TYPE = id("setup_keys");
+        public static final StreamCodec<FriendlyByteBuf, SetupKeys> CODEC = CustomPacketPayload.codec(
+                (p, buf) -> {
+                    buf.writeUtf(p.provider, 16);
+                    buf.writeUtf(p.key, 200);
+                    buf.writeUtf(p.secret, 200);
+                },
+                buf -> new SetupKeys(buf.readUtf(16), buf.readUtf(200), buf.readUtf(200)));
+
+        @Override
+        public Type<SetupKeys> type() {
+            return TYPE;
+        }
+    }
+
+    public record SetupStatus(boolean admin, String finnhub, String alpaca, String message, boolean ok) implements CustomPacketPayload {
+        public static final Type<SetupStatus> TYPE = id("setup_status");
+        public static final StreamCodec<FriendlyByteBuf, SetupStatus> CODEC = CustomPacketPayload.codec(
+                (p, buf) -> {
+                    buf.writeBoolean(p.admin);
+                    buf.writeUtf(p.finnhub, 200);
+                    buf.writeUtf(p.alpaca, 200);
+                    buf.writeUtf(p.message, 300);
+                    buf.writeBoolean(p.ok);
+                },
+                buf -> new SetupStatus(buf.readBoolean(), buf.readUtf(200), buf.readUtf(200), buf.readUtf(300), buf.readBoolean()));
+
+        @Override
+        public Type<SetupStatus> type() {
+            return TYPE;
+        }
+    }
+
     public record WorthRequest() implements CustomPacketPayload {
         public static final Type<WorthRequest> TYPE = id("worth_request");
         public static final WorthRequest INSTANCE = new WorthRequest();
@@ -831,7 +784,6 @@ public final class Payloads {
         }
     }
 
-    /** Set a price alert. {@code when} is a price ("200") or a move in one day ("5%"). */
     public record AlertRequest(String account, String symbol, String when) implements CustomPacketPayload {
         public static final Type<AlertRequest> TYPE = id("alert_request");
         public static final StreamCodec<FriendlyByteBuf, AlertRequest> CODEC = CustomPacketPayload.codec(
@@ -848,7 +800,6 @@ public final class Payloads {
         }
     }
 
-    /** Set up a recurring buy of a dollar amount. {@code schedule} is as in {@link RecurringEntry}. */
     public record RecurringRequest(String account, String symbol, String dollars, String schedule) implements CustomPacketPayload {
         public static final Type<RecurringRequest> TYPE = id("recurring_request");
         public static final StreamCodec<FriendlyByteBuf, RecurringRequest> CODEC = CustomPacketPayload.codec(
@@ -866,7 +817,6 @@ public final class Payloads {
         }
     }
 
-    /** Cancel one of your orders, alerts or recurring buys by number, or all orders and stops with -1. */
     public record CancelOrderRequest(String account, int orderId) implements CustomPacketPayload {
         public static final Type<CancelOrderRequest> TYPE = Payloads.id("cancel_order");
         public static final StreamCodec<FriendlyByteBuf, CancelOrderRequest> CODEC = CustomPacketPayload.codec(
@@ -882,10 +832,6 @@ public final class Payloads {
         }
     }
 
-    /**
-     * The stocks on a player's screen, so the server refreshes those first. {@code selected} is the
-     * stock open in the ticket (refreshed every few seconds), or "" when none is.
-     */
     public record WatchRequest(String selected, List<String> symbols) implements CustomPacketPayload {
         public static final int MAX = 24;
         public static final Type<WatchRequest> TYPE = id("watch_request");
@@ -911,7 +857,6 @@ public final class Payloads {
         }
     }
 
-    /** Asks for the server's richest players, for the Computer's Leaderboard app. */
     public record LeaderboardRequest() implements CustomPacketPayload {
         public static final Type<LeaderboardRequest> TYPE = id("leaderboard_request");
         public static final LeaderboardRequest INSTANCE = new LeaderboardRequest();
@@ -923,23 +868,10 @@ public final class Payloads {
         }
     }
 
-    /**
-     * One row of a leaderboard. Amounts are decimal strings; {@code percent} is the profit as a
-     * percent of what the player put in, or "" when that can't be worked out.
-     */
     public record LeaderEntry(int rank, String name, String netWorth, String profit, String percent, boolean you) {}
 
-    /**
-     * One board ({@code kind} is a {@link com.surilexa.stockmarket.account.Leaderboard.Board}
-     * ordinal): its top rows, plus the asking player's own row when they're on it but not in the top.
-     * {@code total} is how many players are on it.
-     */
     public record Board(int kind, int total, List<LeaderEntry> entries) {}
 
-    /**
-     * Every leaderboard at once (net worth, biggest gains and losses in dollars and percent), so
-     * switching tabs is instant. {@code players} counts every player with an account.
-     */
     public record Leaderboard(List<Board> boards, int players, long updatedAt) implements CustomPacketPayload {
         public static final int MAX_BOARDS = 8;
         public static final int MAX_ROWS = 30;
@@ -986,7 +918,6 @@ public final class Payloads {
                     return new Leaderboard(list, buf.readVarInt(), buf.readLong());
                 });
 
-        /** The board of this kind, or null if the server didn't send it. */
         public Board board(int kind) {
             for (Board b : boards) if (b.kind() == kind) return b;
             return null;
@@ -998,7 +929,6 @@ public final class Payloads {
         }
     }
 
-    /** Sent when the trading screen opens, asking for fresh data right away. */
     public record SyncRequest() implements CustomPacketPayload {
         public static final Type<SyncRequest> TYPE = id("sync_request");
         public static final SyncRequest INSTANCE = new SyncRequest();

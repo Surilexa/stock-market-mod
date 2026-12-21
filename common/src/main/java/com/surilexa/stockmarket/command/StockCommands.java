@@ -40,7 +40,9 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
 
-/** The /stock command tree. Works for players with or without the mod installed on their client. */
+/**
+ * The /stock command tree. Works for players with or without the mod installed on their client.
+ */
 public final class StockCommands {
     private static final SuggestionProvider<CommandSourceStack> SYMBOLS = (ctx, builder) ->
             SharedSuggestionProvider.suggest(PriceService.getIfRunning().map(PriceService::watchlist).orElse(List.of()), builder);
@@ -226,12 +228,6 @@ public final class StockCommands {
                                 }))));
     }
 
-    // ------------------------------------------------------------------------------- handlers
-
-    /**
-     * Saves a market data key to the server config and restarts the price feed, so ops don't have to edit the file.
-     * The key itself is never echoed back or logged.
-     */
     private static int setKey(CommandContext<CommandSourceStack> ctx, String provider) {
         java.nio.file.Path configDir = com.surilexa.stockmarket.platform.Services.PLATFORM.getConfigDir();
         StockConfig config = StockConfig.load(configDir);
@@ -306,7 +302,6 @@ public final class StockCommands {
         boolean known = symbol != null && (com.surilexa.stockmarket.market.search.SymbolDirectory.name(symbol).isPresent()
                 || PriceService.getIfRunning().flatMap(p -> p.getQuote(symbol)).isPresent());
         if (!known) {
-            // Maybe a company name, like "nvidia".
             List<com.surilexa.stockmarket.market.search.SymbolSearch.Match> m = com.surilexa.stockmarket.market.search.SymbolSearch.best(
                     com.surilexa.stockmarket.market.search.SymbolDirectory.index(), raw, 1);
             if (!m.isEmpty() && m.get(0).exact()) {
@@ -416,7 +411,6 @@ public final class StockCommands {
         return 1;
     }
 
-    /** One of {@link TradeService}'s trades. */
     private interface Trade {
         TradeResult run(ServerPlayer player, String symbol, TradeAmount amount);
     }
@@ -444,7 +438,6 @@ public final class StockCommands {
         return 1;
     }
 
-    /** /stock limit buy AAPL $500 at 150 for 72h — "at" and "for" are optional. */
     private static int limit(CommandContext<CommandSourceStack> ctx, boolean buy) throws CommandSyntaxException {
         CommandSourceStack source = ctx.getSource();
         ServerPlayer player = source.getPlayerOrException();
@@ -469,7 +462,6 @@ public final class StockCommands {
         return 1;
     }
 
-    /** /stock stop AAPL all at 150 [for 72h], /stock trail AAPL all 10% [for day]. Without "for" a stop lasts until cancelled. */
     private static int stop(CommandContext<CommandSourceStack> ctx, boolean trailing) throws CommandSyntaxException {
         CommandSourceStack source = ctx.getSource();
         ServerPlayer player = source.getPlayerOrException();
@@ -498,14 +490,12 @@ public final class StockCommands {
         return 1;
     }
 
-    /** The words after the symbol in /stock limit, stop and trail: an amount, a price (or percent), and how long. */
     record LimitDetails(String amount, String price, int hours) {
         static LimitDetails parse(String text) {
             return parse(text, com.surilexa.stockmarket.trade.OrderService.DAY,
                     "Use: /stock limit buy AAPL <amount> at <price> [for <hours>h], e.g. $500 at 150 for 72h");
         }
 
-        /** @param hours how long it lasts when no "for" is given */
         static LimitDetails parse(String text, int hours, String usage) {
             List<String> words = new ArrayList<>(List.of(text.trim().toLowerCase(java.util.Locale.ROOT).split("\\s+")));
             words.removeIf(w -> w.equals("at") || w.equals("for") || w.equals("@") || w.isEmpty());
@@ -560,7 +550,6 @@ public final class StockCommands {
         return account.orders.size();
     }
 
-    /** Runs a player's request about a stock once its price is known, and reports the result. */
     private static int withStock(CommandContext<CommandSourceStack> ctx, java.util.function.BiFunction<ServerPlayer, String, TradeResult> action)
             throws CommandSyntaxException {
         CommandSourceStack source = ctx.getSource();
@@ -604,7 +593,6 @@ public final class StockCommands {
         return account.recurring.size();
     }
 
-    /** "#4 NVDA rises to $200.00 [cancel]". */
     private static void cancelRow(CommandSourceStack source, int id, String text) {
         source.sendSystemMessage(Component.literal("#" + id + " ").withStyle(ChatFormatting.GOLD)
                 .append(Component.literal(text + " ").withStyle(ChatFormatting.WHITE))
@@ -655,7 +643,6 @@ public final class StockCommands {
         return result.success() ? 1 : 0;
     }
 
-    /** "3h 20m", "2d 4h". */
     static String timeLeft(long ms) {
         long mins = Math.max(0, ms / 60_000);
         if (mins < 60) return mins + "m";
@@ -685,7 +672,6 @@ public final class StockCommands {
     }
 
     private static int portfolio(CommandSourceStack source, ServerPlayer target) {
-        // What someone holds in a season is their secret; others see their main account.
         Trader t = source.getPlayer() == target ? Trader.of(target) : Trader.main(target);
         Account account = t.account();
         Map<String, Quote> quotes = PriceService.get().snapshot();
@@ -727,7 +713,6 @@ public final class StockCommands {
         return 1;
     }
 
-    /** The same ranking as the Computer's Leaderboard app. */
     private static int top(CommandContext<CommandSourceStack> ctx) {
         List<com.surilexa.stockmarket.account.Leaderboard.Ranked> rows = com.surilexa.stockmarket.account.Leaderboard.rank(
                 AccountStore.get().all(), PriceService.getIfRunning().map(PriceService::snapshot).orElse(Map.of()));
@@ -757,9 +742,6 @@ public final class StockCommands {
         return 1;
     }
 
-    // -------------------------------------------------------------------------------- helpers
-
-    /** Runs {@code action} on the server thread once a price for {@code symbol} is available. */
     private static void withQuote(CommandSourceStack source, String symbol, Consumer<Quote> action) {
         Optional<PriceService> service = PriceService.getIfRunning();
         if (service.isEmpty()) {
@@ -767,7 +749,6 @@ public final class StockCommands {
             return;
         }
         Optional<Quote> cached = service.get().getQuote(symbol);
-        // With hundreds of stocks on the board, some prices are a few minutes old: get a new one first.
         if (cached.isPresent() && System.currentTimeMillis() - cached.get().fetchedAt() <= 60_000) {
             action.accept(cached.get());
             return;
@@ -802,7 +783,6 @@ public final class StockCommands {
         return 0;
     }
 
-    /** "  Winter Cup" after a heading about a season account; nothing for the main one. */
     private static Component accountTag(Trader t) {
         return t.pod() == null ? Component.empty() : Component.literal("  " + t.name()).withStyle(ChatFormatting.AQUA);
     }

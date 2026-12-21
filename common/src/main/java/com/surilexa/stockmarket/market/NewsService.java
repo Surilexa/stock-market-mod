@@ -56,15 +56,12 @@ public final class NewsService {
         this.executor = executor;
     }
 
-    /** News for one stock, or market news when {@code symbol} is empty, plus today's movers. */
     public CompletableFuture<News> news(String symbol) {
         String key = symbol == null ? "" : symbol;
         CompletableFuture<List<Item>> items = items(key);
         CompletableFuture<List<Mover>[]> movers = CompletableFuture.supplyAsync(this::movers, executor);
         return items.thenCombine(movers, (list, m) -> new News(key, m[0], m[1], moversNote, list, lastError));
     }
-
-    // ------------------------------------------------------------------------------- headlines
 
     private CompletableFuture<List<Item>> items(String symbol) {
         Cached<List<Item>> c = newsCache.get(symbol);
@@ -143,7 +140,6 @@ public final class NewsService {
             try {
                 time = Instant.parse(str(o, "created_at")).getEpochSecond();
             } catch (RuntimeException ignored) {
-                // leave 0
             }
             List<String> symbols = new ArrayList<>();
             if (o.has("symbols") && o.get("symbols").isJsonArray()) {
@@ -154,8 +150,6 @@ public final class NewsService {
         }
         return List.copyOf(out);
     }
-
-    // ---------------------------------------------------------------------------------- movers
 
     private volatile String moversNote = "";
 
@@ -182,7 +176,6 @@ public final class NewsService {
                 StockMarket.LOG.debug("Alpaca movers failed: {}", e.getMessage());
             }
         }
-        // Stocks this server tracks, by today's change.
         List<Mover> all = new ArrayList<>();
         prices.snapshot().forEach((symbol, q) -> {
             if (q.previousClose() > 0 && q.price() > 0) {
@@ -209,15 +202,12 @@ public final class NewsService {
             JsonObject o = e.getAsJsonObject();
             String symbol = str(o, "symbol");
             double price = num(o, "price");
-            // Skip penny stocks and odd listings so the list shows companies people know.
             if (symbol.isEmpty() || price < 2 || symbol.length() > 5) continue;
             out.add(new Mover(symbol, SymbolDirectory.name(symbol).orElse(""), price, num(o, "percent_change")));
             if (out.size() >= MAX_MOVERS) break;
         }
         return out;
     }
-
-    // --------------------------------------------------------------------------------- helpers
 
     private static Map<String, String> alpacaHeaders(StockConfig c) {
         return Map.of("APCA-API-KEY-ID", c.alpacaApiKeyId.trim(), "APCA-API-SECRET-KEY", c.alpacaApiSecretKey.trim());
@@ -241,7 +231,6 @@ public final class NewsService {
         return s.length() > max ? s.substring(0, max - 1) + "\u2026" : s;
     }
 
-    /** Only plain https links are passed to players; anything else is dropped. */
     static String safeUrl(String url) {
         return url.startsWith("https://") && url.length() <= 500 && !url.contains(" ") ? url : "";
     }

@@ -46,7 +46,6 @@ public final class TradeService {
         return fill.result();
     }
 
-    /** Sells borrowed shares, to buy back later. See {@link Shorts}. */
     public static TradeResult sellShort(ServerPlayer player, String symbol, TradeAmount amount) {
         Trader t = Trader.of(player);
         TradingRules rules = t.rules();
@@ -63,7 +62,6 @@ public final class TradeService {
         return fill.result();
     }
 
-    /** Buys back shares the player is short. */
     public static TradeResult cover(ServerPlayer player, String symbol, TradeAmount amount) {
         Trader t = Trader.of(player);
         if (!t.account().shorts.containsKey(symbol)) return TradeResult.fail("You aren't short any " + symbol);
@@ -82,7 +80,7 @@ public final class TradeService {
     private static void opened(Trader t, String action, String symbol, BigDecimal price, Ledger.Fill fill) {
         DayTrades.opened(t.account(), symbol, t.rules(), System.currentTimeMillis());
         record(t, action, symbol, fill.shares(), price, fill.total());
-        PriceService.get().track(List.of(symbol)); // keep its price updating from now on
+        PriceService.get().track(List.of(symbol));
     }
 
     private static void closed(Trader t, String action, String symbol, BigDecimal price, Ledger.Fill fill) {
@@ -93,8 +91,6 @@ public final class TradeService {
     private static Optional<String> dayTradeRule(String symbol, Trader t) {
         return Optional.ofNullable(DayTrades.blocked(t.account(), symbol, t.netWorth(), t.rules(), System.currentTimeMillis()));
     }
-
-    // ------------------------------------------------------------------------------ emerald bank
 
     private static final String MAIN_ONLY = "Emeralds only go in and out of your main account. Switch to it first";
 
@@ -122,7 +118,6 @@ public final class TradeService {
         Trader t = Trader.of(player);
         if (t.pod() != null) return TradeResult.fail(MAIN_ONLY);
         Account account = t.account();
-        // Cash held for limit orders, or needed for shorts, stays in the account.
         BigDecimal free = Shorts.withdrawable(account, Trader.quotes());
         int affordable = free.divide(ex.dollarsPerEmerald, 0, RoundingMode.DOWN).min(BigDecimal.valueOf(64 * 36)).intValue();
         if (count == Integer.MAX_VALUE) count = affordable;
@@ -147,7 +142,6 @@ public final class TradeService {
         return TradeResult.ok("Withdrew " + count + " emeralds for " + Money.usd(cost) + ". Cash: " + Money.usd(account.cash));
     }
 
-    /** Why less than all the cash can leave the account, or "". */
     public static String heldNote(Account account, BigDecimal free) {
         if (free.compareTo(account.cash) >= 0) return "";
         boolean orders = account.heldCash().signum() > 0;
@@ -160,13 +154,10 @@ public final class TradeService {
         return player.getInventory().clearOrCountMatchingItems(s -> s.is(Items.EMERALD), true, -1, player.inventoryMenu.getCraftSlots());
     }
 
-    // ----------------------------------------------------------------------------------- helpers
-
     static String seasonOver(Trader t) {
         return t.name() + " is over. The results are being worked out";
     }
 
-    /** Returns why this account can't trade {@code symbol} right now, or empty if it can. */
     public static Optional<String> checkTradable(String symbol, Trader t) {
         StockConfig config = StockConfig.get();
         Optional<PriceService> service = PriceService.getIfRunning();
@@ -195,17 +186,8 @@ public final class TradeService {
         return Optional.empty();
     }
 
-    /** Actions that cost the account money. */
     private static final Set<String> SPENDS = Set.of("BUY", "LIMIT_BUY", "AUTO_BUY", "COVER", "FORCED_COVER", "WITHDRAW");
 
-    /**
-     * Adds a trade to the account's activity list and the trade log, and marks the portfolio for
-     * sending. Works for offline players too (limit orders fill while they're away).
-     *
-     * @param action BUY, SELL, SHORT, COVER, LIMIT_BUY, LIMIT_SELL, STOP_SELL, AUTO_BUY, FORCED_COVER,
-     *               FORCED_SELL, DIVIDEND, SPLIT, DEPOSIT or WITHDRAW. For a dividend {@code price} is
-     *               dollars per share; for a split {@code shares} is the new share count.
-     */
     public static void record(Trader t, String action, String symbol, BigDecimal shares, BigDecimal price, BigDecimal total) {
         boolean emeralds = "EMERALD".equals(symbol);
         boolean owed = shares.signum() < 0;
@@ -219,7 +201,6 @@ public final class TradeService {
                 SPENDS.contains(action) ? total.negate() : total);
     }
 
-    /** Adds something other than a trade to the activity list and the log, like a borrow fee or a pod's reward. */
     public static void recordCash(Trader t, String action, String label, String detail, BigDecimal signed) {
         add(t, action, label, detail, detail, BigDecimal.ZERO, BigDecimal.ZERO, signed.abs(), signed);
     }

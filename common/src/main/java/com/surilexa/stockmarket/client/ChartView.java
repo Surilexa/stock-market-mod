@@ -31,7 +31,6 @@ public final class ChartView {
             DateTimeFormatter.ofPattern("MMM d", Locale.US),
             DateTimeFormatter.ofPattern("MMM ''yy", Locale.US)};
 
-    /** What to draw. {@code times} may be empty when only the order of points is known. */
     public record Series(float[] values, long[] times, double baseline, int range) {
         public boolean drawable() {
             return values.length >= 2;
@@ -68,10 +67,6 @@ public final class ChartView {
         return RANGE_WORDS[Math.max(0, Math.min(3, range))];
     }
 
-    /**
-     * Draws the chart in the box. {@code detailed} adds price labels on the right, time labels along
-     * the bottom and a thicker line, for the large window.
-     */
     public static void draw(GuiGraphicsExtractor g, Font font, int x, int y, int w, int h, Series s,
                             int mouseX, int mouseY, boolean detailed) {
         if (!s.drawable()) return;
@@ -175,12 +170,9 @@ public final class ChartView {
         return String.format(Locale.US, "%.3f", price);
     }
 
-    // ------------------------------------------------------------------------------ range tabs
-
     private static final int TAB_W = 18;
     private static final int TAB_H = 11;
 
-    /** Width of the four range tabs. */
     public static int tabsWidth() {
         return TAB_W * 4 + 6;
     }
@@ -200,7 +192,6 @@ public final class ChartView {
         }
     }
 
-    /** The tab under the mouse, or -1. */
     public static int tabAt(int x, int y, double mouseX, double mouseY) {
         return tabAt(x, y, RANGE_LABELS.length, mouseX, mouseY);
     }
@@ -214,7 +205,6 @@ public final class ChartView {
         return -1;
     }
 
-    /** The chart to show for a symbol and range: the server's chart, or today's samples while 1D loads. */
     public static Series series(String symbol, int range) {
         var data = ClientMarketData.chart(symbol, range);
         var q = ClientMarketData.quote(symbol);
@@ -222,7 +212,6 @@ public final class ChartView {
             long[] times = data.times().length == data.values().length ? data.times() : new long[0];
             float[] values = data.values();
             if (range == 0 && marketOpen() && q != null && q.price() > 0 && values[values.length - 1] != (float) q.price()) {
-                // Today's line runs up to the latest price, which arrives more often than chart points.
                 values = java.util.Arrays.copyOf(values, values.length + 1);
                 values[values.length - 1] = (float) q.price();
                 if (times.length > 0) {
@@ -240,10 +229,6 @@ public final class ChartView {
         return new Series(new float[0], new long[0], 0, range);
     }
 
-    /**
-     * Today's points with the latest price added at the end while the market is open, so the line
-     * reaches the newest price instead of stopping at the last sample.
-     */
     public static float[] withLive(float[] points, com.surilexa.stockmarket.network.Payloads.QuoteEntry q) {
         if (q == null || q.price() <= 0 || points.length == 0 || !marketOpen()) return points;
         float live = (float) q.price();
@@ -258,7 +243,6 @@ public final class ChartView {
         return snap != null && snap.marketOpen();
     }
 
-    /** The server's note for this chart (for example, that history fills in over time), or "". */
     public static String note(String symbol, int range) {
         var data = ClientMarketData.chart(symbol, range);
         return data == null ? "" : data.note();

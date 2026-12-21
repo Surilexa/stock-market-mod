@@ -27,9 +27,7 @@ import java.util.TreeMap;
  */
 public final class CorporateActionFeed {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
-    /** How far back to look, for actions that were published late or came while the server was off. */
     private static final int DAYS_BACK = 30;
-    /** How far ahead to look. Results are dated by when a dividend is paid, up to weeks after it takes effect. */
     private static final int DAYS_AHEAD = 60;
     private static final int KEEP_DAYS = 45;
     private static final long REFRESH_MS = 6 * 3_600_000L;
@@ -38,7 +36,6 @@ public final class CorporateActionFeed {
     private final Path file;
     private final AlpacaProvider alpaca;
     private final Map<String, CorporateAction> known = new TreeMap<>();
-    /** Splits already applied to the recorded daily closes. */
     private final Set<String> closesAdjusted = new HashSet<>();
     private volatile List<CorporateAction> actions = List.of();
     private volatile long since;
@@ -53,20 +50,14 @@ public final class CorporateActionFeed {
         load();
     }
 
-    /** Every known action, past and upcoming. */
     public List<CorporateAction> actions() {
         return actions;
     }
 
-    /** When this world started keeping track. Actions from before then are never applied. */
     public long since() {
         return since;
     }
 
-    /**
-     * True while a stock's latest price is still from before a split that took effect: shares were
-     * already adjusted, so trading at that price would be wrong.
-     */
     public boolean awaitingSplitPrice(String symbol, Quote quote, long now) {
         for (CorporateAction a : actions) {
             if (a.isSplit() && a.symbol().equals(symbol)) {
@@ -77,7 +68,6 @@ public final class CorporateActionFeed {
         return false;
     }
 
-    /** Fetches news of dividends and splits if it's been a while. Blocks; call on a price thread. */
     synchronized void refresh(Collection<String> symbols) {
         long now = System.currentTimeMillis();
         if (!StockConfig.get().dividendsAndSplits || !alpaca.isConfigured() || symbols.isEmpty() || now - refreshedAt < REFRESH_MS) return;
@@ -92,21 +82,18 @@ public final class CorporateActionFeed {
                 }
             }
         } catch (MarketDataProvider.ProviderException e) {
-            // Tried again in an hour. What's already known still takes effect.
             if (!warned) StockMarket.LOG.warn("Could not get dividends and splits from Alpaca: {}", e.getMessage());
             warned = true;
             return;
         }
         refreshedAt = now;
         warned = false;
-        // An upcoming action that's gone was cancelled or moved; ones in effect stay as they are.
         known.values().removeIf(a -> a.effectiveAt() > now);
         got.forEach(known::putIfAbsent);
         publish(now);
         save();
     }
 
-    /** Puts recorded daily closes from before a split on the same scale as prices after it. */
     synchronized void adjustCloses(PriceService prices) {
         long now = System.currentTimeMillis();
         boolean changed = false;
@@ -143,16 +130,13 @@ public final class CorporateActionFeed {
             }
             publish(now);
         } else {
-            save(); // remembers when this world started keeping track
+            save();
         }
     }
 
     private void save() {
         try {
-            Files.createDirectories(file.getParent());
-            try (Writer writer = Files.newBufferedWriter(file)) {
-                GSON.toJson(new Saved(since, List.copyOf(known.values()), closesAdjusted), writer);
-            }
+            com.surilexa.stockmarket.SafeFiles.write(file, GSON.toJson(new Saved(since, List.copyOf(known.values()), closesAdjusted)));
         } catch (IOException e) {
             StockMarket.LOG.warn("Could not save dividends and splits", e);
         }

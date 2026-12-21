@@ -25,14 +25,10 @@ final class FiltersWindow extends FloatingWindow {
     private static final int HEIGHT = 178;
     private static final int ROW_H = 13;
     private static final int BUTTON_H = 14;
-    /** How long to wait after the last key before searching. */
     private static final long TYPING_MS = 350;
-    /** The server answers at most one search per half second. */
     private static final long SEARCH_MS = 600;
-    /** Ask again when no answer came for this long. */
     private static final long RETRY_MS = 3_000;
 
-    /** A clickable area drawn this frame. */
     private record Hit(int x1, int y1, int x2, int y2, Runnable action) {}
 
     private final MarketView view;
@@ -42,21 +38,16 @@ final class FiltersWindow extends FloatingWindow {
     private final List<Hit> hits = new ArrayList<>();
     private int scroll;
 
-    /** The filter being edited, or null on the page that lists them all. */
     private String editing;
-    /** The filter whose X was clicked once; a second click deletes it. */
     private String deleting;
-    /** Why the name in the box can't be used, or null. */
     private String nameProblem;
 
     private long typedAt;
     private String sent = "";
     private long sentAt;
-    /** Searches from this window that weren't answered yet, so their answers don't end up in the Market tab. */
     private final Set<String> asked = new HashSet<>();
     private List<Payloads.SearchMatch> found;
 
-    /** @param onShow called after a click on a filter changed what the Market tab shows */
     FiltersWindow(Font font, MarketView view, Runnable onShow, int x, int y) {
         super(x, y, WIDTH, HEIGHT, 190, 110, true);
         this.view = view;
@@ -72,7 +63,6 @@ final class FiltersWindow extends FloatingWindow {
         return editing == null ? "My filters" : "Edit " + editing;
     }
 
-    /** Opens a filter's page. */
     void edit(String name, boolean rename) {
         editing = name;
         deleting = null;
@@ -84,7 +74,6 @@ final class FiltersWindow extends FloatingWindow {
         clearSearch();
         nameBox.setFocused(rename);
         if (rename) {
-            // All of "New filter" is selected, so typing replaces it.
             nameBox.moveCursorToEnd(false);
             nameBox.setHighlightPos(0);
         }
@@ -119,8 +108,6 @@ final class FiltersWindow extends FloatingWindow {
         editing = typed.trim();
     }
 
-    // ------------------------------------------------------------------------------- keyboard
-
     boolean typing() {
         return editing != null && (nameBox.isFocused() || search.isFocused());
     }
@@ -136,7 +123,6 @@ final class FiltersWindow extends FloatingWindow {
                 nameBox.setFocused(false);
                 search.setFocused(true);
             } else if (found != null && !found.isEmpty() && search.getValue().trim().equals(sent)) {
-                // Enter adds the best match, ready for the next one.
                 String symbol = found.get(0).symbol();
                 if (!SavedLists.has(editing, symbol)) toggle(symbol);
                 clearSearch();
@@ -144,16 +130,13 @@ final class FiltersWindow extends FloatingWindow {
             return true;
         }
         (nameBox.isFocused() ? nameBox : search).keyPressed(event);
-        return true; // nothing else on the screen should react while typing here
+        return true;
     }
 
     boolean charTyped(CharacterEvent event) {
         return (nameBox.isFocused() ? nameBox : search).charTyped(event);
     }
 
-    // --------------------------------------------------------------------------------- search
-
-    /** Takes the answer to one of this window's searches. False when it belongs to someone else. */
     boolean onResults(Payloads.SearchResults results) {
         if (!asked.remove(results.query())) return false;
         if (results.query().equals(sent)) found = SearchWindow.matches(results);
@@ -178,15 +161,12 @@ final class FiltersWindow extends FloatingWindow {
         Services.NETWORK.sendToServer(new Payloads.SearchRequest(query));
     }
 
-    /** Adds a stock to the filter being edited, or takes it out. */
     private void toggle(String symbol) {
         ClientMarketData.onFeedback(SavedLists.toggle(editing, symbol));
         if (SavedLists.has(editing, symbol) && ClientMarketData.quote(symbol) == null) {
-            Services.NETWORK.sendToServer(new Payloads.LookupRequest(symbol)); // for its price
+            Services.NETWORK.sendToServer(new Payloads.LookupRequest(symbol));
         }
     }
-
-    // --------------------------------------------------------------------------------- drawing
 
     @Override
     protected void drawContent(GuiGraphicsExtractor g, Font font, int cx, int cy, int cw, int ch, int mouseX, int mouseY) {
@@ -258,7 +238,7 @@ final class FiltersWindow extends FloatingWindow {
         int showW = 40;
         int nameW = cx + cw - showW - 4 - x;
         if (favorites) {
-            g.text(font, "\u2605 " + editing, x + 2, cy + 3, Theme.GOLD, false); // the star buttons use this one, so it keeps its name
+            g.text(font, "\u2605 " + editing, x + 2, cy + 3, Theme.GOLD, false);
         } else {
             place(g, nameBox, x, cy, nameW, mouseX, mouseY);
             hits.add(new Hit(x, cy, x + nameW, cy + BUTTON_H, () -> focus(nameBox)));
@@ -273,7 +253,6 @@ final class FiltersWindow extends FloatingWindow {
         int sy = cy + BUTTON_H + 4;
         place(g, search, cx, sy, cw, mouseX, mouseY);
         hits.add(new Hit(cx, sy, cx + cw, sy + BUTTON_H, () -> focus(search)));
-        // The box hides its own hint while it has the keyboard, which is most of the time here.
         if (search.getValue().isEmpty()) g.text(font, "Search for a stock to add", cx + 8, sy + 3, Theme.DIM, false);
 
         boolean searching = !search.getValue().isBlank();
@@ -342,8 +321,6 @@ final class FiltersWindow extends FloatingWindow {
         g.fill(x, thumbY, x + 2, thumbY + thumbH, Theme.POPUP_BORDER);
     }
 
-    // ----------------------------------------------------------------------------------- mouse
-
     @Override
     protected boolean contentClicked(double mouseX, double mouseY) {
         String was = deleting;
@@ -355,7 +332,6 @@ final class FiltersWindow extends FloatingWindow {
                 break;
             }
         }
-        // Clicking anything else calls the delete off.
         if (was != null && was.equals(deleting)) deleting = null;
         return done;
     }

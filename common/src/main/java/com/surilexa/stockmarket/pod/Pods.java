@@ -20,26 +20,17 @@ import java.util.UUID;
  * done; {@link PodService} tells the players. Server thread only.
  */
 public final class Pods {
-    /** Pods that ended stay on the list this long. */
     static final long KEEP_ENDED_MS = 90L * 24 * 3_600_000L;
-    /** Of a season that repeats, only this many finished ones stay. */
     static final int KEEP_ENDED_SEASONS = 10;
-    /** A season that was planned for a moment ago still starts. One that's later than this moves on to the next time. */
     private static final long LATE_MS = 3_600_000L;
 
-    /** An item waiting for a player to pick it up, and where it's from. */
     public record Parcel(JsonElement item, String note) {}
 
     private int nextId = 1;
     private Map<String, Pod> pods = new LinkedHashMap<>();
-    /** Rewards won (or returned to their giver) that haven't been picked up yet. */
     private Map<UUID, List<Parcel>> parcels = new HashMap<>();
-    /** The season account each player trades with. Players who aren't here use their main account. */
     private Map<UUID, String> active = new HashMap<>();
-    /** Not saved: it only has to outlast someone who keeps clicking. */
     private final transient InviteCooldown cooldown = new InviteCooldown();
-
-    // ------------------------------------------------------------------------------------ queries
 
     public Collection<Pod> all() {
         return List.copyOf(pods.values());
@@ -49,12 +40,10 @@ public final class Pods {
         return pods.get(id);
     }
 
-    /** Pods the player created, joined or is invited to, and server-wide seasons, newest first. */
     public List<Pod> of(UUID player) {
         return of(player, false);
     }
 
-    /** {@link #of(UUID)}. Admins also see server-wide seasons that aren't announced yet, or that they weren't in. */
     public List<Pod> of(UUID player, boolean admin) {
         List<Pod> out = new ArrayList<>();
         for (Pod p : pods.values()) if (sees(p, player, admin)) out.add(0, p);
@@ -66,12 +55,10 @@ public final class Pods {
                 || p.server && (admin || p.announced && p.state != Pod.State.ENDED);
     }
 
-    /** Pods with a season on that the player is still in. */
     public List<Pod> playing(UUID player) {
         return pods.values().stream().filter(p -> p.account(player) != null).toList();
     }
 
-    /** One of the player's pods by number ("#3") or name, or null. Without text, the only one there is. */
     public Pod find(UUID player, String text) {
         return find(player, text, false);
     }
@@ -87,7 +74,6 @@ public final class Pods {
         return null;
     }
 
-    /** The pod whose season account the player trades with, or null for their main account. */
     public Pod active(UUID player) {
         String id = active.get(player);
         Pod p = id == null ? null : pods.get(id);
@@ -98,9 +84,6 @@ public final class Pods {
         return List.copyOf(parcels.getOrDefault(player, List.of()));
     }
 
-    // ------------------------------------------------------------------------------ what players do
-
-    /** Trades with a season account from now on, or with the main account when {@code pod} is null. */
     public String use(UUID player, Pod pod) {
         if (pod == null) {
             active.remove(player);
@@ -113,10 +96,8 @@ public final class Pods {
         return null;
     }
 
-    /** A new pod, or why it can't be made. */
     public record Created(Pod pod, String problem) {}
 
-    /** Makes a pod with its creator as the first member. */
     public Created create(UUID owner, String name, PodSettings settings, long now, StockConfig config) {
         if (!config.allowPods) return new Created(null, "Pods are turned off on this server");
         long mine = pods.values().stream().filter(p -> p.isOwner(owner) && p.state != Pod.State.ENDED).count();
@@ -131,7 +112,6 @@ public final class Pods {
         return new Created(pod, null);
     }
 
-    /** Makes a server-wide season. Nobody is in it, and players don't see it until it's announced. */
     public Created createForServer(PodSettings settings, long now) {
         PodSettings tidy = settings.tidy();
         String problem = problem(tidy, null, now);
@@ -162,7 +142,6 @@ public final class Pods {
         return taken ? "There's already a pod called " + settings.name() + ". Pick another name" : null;
     }
 
-    /** Changes the settings before the season starts. While one that repeats is on, changes the season after it. */
     public String edit(Pod pod, UUID by, PodSettings settings, long now) {
         String refused = ownerOnly(pod, by, "change its settings");
         if (refused != null) return refused;
@@ -185,7 +164,6 @@ public final class Pods {
         return null;
     }
 
-    /** Changes how often the season comes back, also while it's on. */
     public String repeat(Pod pod, UUID by, Repeat often, long now) {
         String refused = ownerOnly(pod, by, "change how often it repeats");
         if (refused != null) return refused;
@@ -197,7 +175,6 @@ public final class Pods {
         return null;
     }
 
-    /** Shows a server-wide season to everyone, so they can join. */
     public String announce(Pod pod, UUID by, long now) {
         String refused = ownerOnly(pod, by, "invite everyone");
         if (refused != null) return refused;
@@ -207,20 +184,12 @@ public final class Pods {
         return null;
     }
 
-    /** Remembers that the player was just asked to join a server-wide season. False if they shouldn't be asked now. */
     public boolean ask(Pod pod, UUID player, long now) {
         if (!pod.mayAsk(player, now)) return false;
         pod.askedAt.put(player, now);
         return true;
     }
 
-    /**
-     * A player came online. True if they should be asked now to join this server-wide season: once, and
-     * for someone who is new on the server only when the season invites new players. Without that they can
-     * still join it in the app.
-     *
-     * @param firstPlayed when they first played on this server
-     */
     public boolean greet(Pod pod, UUID player, long firstPlayed, long now) {
         if (!pod.isInvited(player, now) || pod.askedAt.containsKey(player)) return false;
         if (!pod.settings.inviteNew() && firstPlayed > pod.announcedAt) {
@@ -230,7 +199,6 @@ public final class Pods {
         return ask(pod, player, now);
     }
 
-    /** Changes whether a server-wide season invites new players, also while it's on. */
     public String inviteNew(Pod pod, UUID by, boolean on, long now) {
         String refused = ownerOnly(pod, by, "change who's invited");
         if (refused != null) return refused;
@@ -246,7 +214,6 @@ public final class Pods {
         return pod.server ? "Only server admins can " + what : "Only " + pod.ownerName + ", who made " + pod.name() + ", can " + what;
     }
 
-    /** Invites a player for one day, also while the season is on. Once that ran out, they can be invited again. */
     public String invite(Pod pod, UUID by, UUID target, String name, long now) {
         String refused = ownerOnly(pod, by, "invite players");
         if (refused != null) return refused;
@@ -265,7 +232,6 @@ public final class Pods {
         return null;
     }
 
-    /** Joins the pod. Someone who joins while the season is on starts with the same cash as everyone did. */
     public String accept(Pod pod, UUID player, String name, long now) {
         Pod.Member already = pod.members.get(player);
         if (already != null) return already.left ? "You gave up this season. You can join the next one" : "You're already in " + pod.name();
@@ -289,10 +255,8 @@ public final class Pods {
         return null;
     }
 
-    /** An invitation that ran out before the player answered. */
     public record Expired(Pod pod, UUID player, String name) {}
 
-    /** Drops the invitations that ran out, and returns them. */
     public List<Expired> expireInvites(long now) {
         List<Expired> out = new ArrayList<>();
         for (Pod pod : pods.values()) {
@@ -304,7 +268,6 @@ public final class Pods {
         return out;
     }
 
-    /** Leaves the pod. While a season is on that gives up any chance to win, and the season account is closed. */
     public String leave(Pod pod, UUID player) {
         if (!pod.has(player)) return "You aren't in " + pod.name();
         if (pod.state == Pod.State.ENDED) return pod.name() + " is over";
@@ -319,7 +282,6 @@ public final class Pods {
         return null;
     }
 
-    /** The creator takes back an invitation, or removes someone before the season starts. */
     public String remove(Pod pod, UUID by, UUID target, long now) {
         String refused = ownerOnly(pod, by, "remove players");
         if (refused != null) return refused;
@@ -333,7 +295,6 @@ public final class Pods {
         return "They aren't in " + pod.name();
     }
 
-    /** The creator starts the season before its planned time. */
     public String startNow(Pod pod, UUID by, long now) {
         String refused = ownerOnly(pod, by, "start it");
         if (refused != null) return refused;
@@ -343,7 +304,6 @@ public final class Pods {
         return null;
     }
 
-    /** Why this player can't cancel the pod, or null when they can. */
     public String cancelProblem(Pod pod, UUID by, boolean admin) {
         if (pod.state == Pod.State.ENDED) return pod.name() + " is over";
         if (admin) return null;
@@ -352,9 +312,6 @@ public final class Pods {
         return pod.state == Pod.State.RUNNING ? "The season has started, so only a server admin can cancel it" : null;
     }
 
-    // ------------------------------------------------------------------------------------- rewards
-
-    /** Why this player can't change the rewards now, or null. They can be added until the end, but only taken back before the start, except in a server-wide season. */
     public String prizeProblem(Pod pod, UUID by, int place, boolean takeBack) {
         String refused = ownerOnly(pod, by, "change its rewards");
         if (refused != null) return refused;
@@ -364,13 +321,8 @@ public final class Pods {
         return null;
     }
 
-    /** What one place's reward went to: the player who won it, or the creator when nobody took that place. */
     public record Payout(int place, UUID player, BigDecimal cash, List<JsonElement> items, boolean returned) {}
 
-    /**
-     * Ends the season at these prices and says who gets which reward. Items are added to their
-     * winners' parcels here; the cash is up to the caller.
-     */
     public List<Payout> finish(Pod pod, Map<String, Quote> quotes, long now) {
         pod.end(quotes, now);
         active.values().removeIf(pod.id::equals);
@@ -380,18 +332,13 @@ public final class Pods {
             if (prize.isEmpty()) continue;
             int place = i + 1;
             UUID winner = pod.results.stream().filter(r -> r.place() == place).map(Pod.Standing::player).findFirst().orElse(null);
-            if (winner == null && pod.server) continue; // the server made it, so there's nobody to give it back to
+            if (winner == null && pod.server) continue;
             out.add(new Payout(i, winner == null ? pod.owner : winner, prize.cash, List.copyOf(prize.items), winner == null));
         }
         for (Payout p : out) deliver(p, pod.title());
         return out;
     }
 
-    /**
-     * Sets up the season after one that just ended, or returns null when it doesn't repeat. Members of
-     * a player's pod stay in unless they gave up, and its creator adds new rewards. A server-wide
-     * season keeps its rewards, and everyone is asked again.
-     */
     public Pod followUp(Pod ended, long now, StockConfig config) {
         if (ended.state != Pod.State.ENDED || !ended.settings.repeat().on()) return null;
         if (!ended.server && (!config.allowPods || !ended.has(ended.owner))) return null;
@@ -399,7 +346,7 @@ public final class Pods {
         long planStart = ended.nextChanged ? rules.startsAt() : ended.planStart;
         long planEnd = ended.nextChanged ? rules.endsAt() : ended.planEnd;
         boolean late = ended.next == null || now - rules.startsAt() > LATE_MS || rules.endsAt() - now < PodSettings.MIN_LENGTH / 2;
-        if (late && !rules.repeat().on()) return null; // the last one planned, and its time is past
+        if (late && !rules.repeat().on()) return null;
         Pod pod = add(ended.owner, ended.ownerName, late ? Pod.follow(rules, planStart, planEnd, now) : rules);
         pod.planStart = planStart;
         pod.planEnd = planEnd;
@@ -422,14 +369,12 @@ public final class Pods {
         return pod;
     }
 
-    /** Moves a repeating season that never started, because the server was off, to its next time. False if it doesn't repeat. */
     public boolean moveOn(Pod pod, long now) {
         if (pod.state != Pod.State.OPEN || !pod.settings.repeat().on()) return false;
         pod.settings = Pod.follow(pod.settings, pod.planStart, pod.planEnd, now);
         return true;
     }
 
-    /** Removes the pod and gives every reward back to its creator. */
     public List<Payout> cancel(Pod pod, long now) {
         for (UUID target : pod.invited.keySet()) cooldown.undone(pod.owner, target, now);
         pods.remove(pod.id);
@@ -448,12 +393,10 @@ public final class Pods {
         for (JsonElement item : p.items()) mail(p.player(), new Parcel(item, note));
     }
 
-    /** Keeps an item for the player until they pick it up. */
     public void mail(UUID player, Parcel parcel) {
         parcels.computeIfAbsent(player, k -> new ArrayList<>()).add(parcel);
     }
 
-    /** Takes the player's oldest parcel off the list, or returns null when there's none. */
     public Parcel nextParcel(UUID player) {
         List<Parcel> list = parcels.get(player);
         if (list == null || list.isEmpty()) return null;
@@ -462,12 +405,10 @@ public final class Pods {
         return p;
     }
 
-    /** Takes this very parcel off the list. False when it's already gone. */
     public boolean take(UUID player, Parcel parcel) {
         return replace(player, parcel, null);
     }
 
-    /** Puts {@code now} in this very parcel's place, or nothing when it's null. False when it's already gone. */
     public boolean replace(UUID player, Parcel parcel, Parcel now) {
         List<Parcel> list = parcels.get(player);
         for (int i = 0; list != null && i < list.size(); i++) {
@@ -480,7 +421,6 @@ public final class Pods {
         return false;
     }
 
-    /** "1st", "2nd", "3rd", "11th", "22nd". */
     public static String place(int n) {
         int tens = n % 100;
         String end = tens >= 11 && tens <= 13 ? "th" : switch (n % 10) {
@@ -492,9 +432,6 @@ public final class Pods {
         return n + end;
     }
 
-    // ------------------------------------------------------------------------------------- upkeep
-
-    /** Updates a player's name everywhere, in case they changed it. Returns true if they did. */
     public boolean rename(UUID player, String name) {
         boolean changed = false;
         for (Pod p : pods.values()) {
@@ -513,12 +450,10 @@ public final class Pods {
         return changed;
     }
 
-    /** Forgets pods that ended a long time ago. Returns true if there were any. */
     public boolean prune(long now) {
         return pods.values().removeIf(p -> p.state == Pod.State.ENDED && now - p.endedAt > KEEP_ENDED_MS);
     }
 
-    /** Fills in what a damaged save lacks. Call after loading. */
     public void sanitize() {
         pods = pods == null ? new LinkedHashMap<>() : new LinkedHashMap<>(pods);
         pods.entrySet().removeIf(e -> e.getValue() == null || !e.getValue().sanitize() || !e.getValue().id.equals(e.getKey()));

@@ -32,7 +32,7 @@ class TradingRulesTest {
 
     @Test
     void ordersStartWithTheAccountsTradingDay() {
-        long night = newYork("2026-12-16T02:00"); // a Wednesday
+        long night = newYork("2026-12-16T02:00");
         assertEquals(newYork("2026-12-16T09:30"), rules(Hours.REGULAR).orderStart(night, false, false));
         assertEquals(newYork("2026-12-16T04:00"), rules(Hours.EXTENDED).orderStart(night, false, false));
 

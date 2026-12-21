@@ -71,12 +71,10 @@ public final class FinnhubStream implements WebSocket.Listener {
         scheduler.schedule(this::connect, delay, TimeUnit.SECONDS);
     }
 
-    /** The symbols currently subscribed. */
     public Set<String> symbols() {
         return Set.copyOf(subscribed);
     }
 
-    /** Makes the subscription set match {@code symbols}. */
     public synchronized void setSymbols(Collection<String> symbols) {
         WebSocket ws = socket;
         for (String s : Set.copyOf(subscribed)) {
@@ -136,7 +134,6 @@ public final class FinnhubStream implements WebSocket.Listener {
             String type = o.has("type") ? o.get("type").getAsString() : "";
             if ("trade".equals(type) && o.has("data")) {
                 JsonArray trades = o.getAsJsonArray("data");
-                // Only the newest trade per symbol in this batch matters.
                 java.util.Map<String, double[]> latest = new java.util.HashMap<>();
                 for (JsonElement e : trades) {
                     JsonObject t = e.getAsJsonObject();

@@ -19,7 +19,6 @@ public final class ModContent {
 
     private ModContent() {}
 
-    /** Called once from each loader's entrypoint, before registries freeze. */
     public static void register() {
         PHONE = Services.REGISTRY.registerItem("phone", PhoneItem::new, () -> new Item.Properties().stacksTo(1));
         COMPUTER = Services.REGISTRY.registerBlock("computer", ComputerBlock::new, () -> BlockBehaviour.Properties.of()
@@ -33,7 +32,6 @@ public final class ModContent {
         REWARDS = Services.REGISTRY.registerMenu("rewards", RewardsMenu::new);
     }
 
-    /** Everything shown in the mod's own creative tab, in order. */
     public static java.util.List<Item> tabItems() {
         return java.util.List.of(PHONE.get(), COMPUTER_ITEM.get());
     }

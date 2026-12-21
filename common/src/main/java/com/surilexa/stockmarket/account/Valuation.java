@@ -9,11 +9,6 @@ import java.util.Map;
 /**
  * What an account is worth at the latest prices. A stock with no price yet counts at what was paid
  * for it, or what it was sold short for.
- *
- * @param stocks        value of the shares owned
- * @param stockCost     what was paid for them
- * @param shortProceeds dollars set aside from selling short
- * @param shortValue    what it would cost to buy back every share owed
  */
 public record Valuation(BigDecimal cash, BigDecimal stocks, BigDecimal stockCost, BigDecimal shortProceeds, BigDecimal shortValue) {
     public static Valuation of(Account account, Map<String, Quote> quotes) {
@@ -36,12 +31,10 @@ public record Valuation(BigDecimal cash, BigDecimal stocks, BigDecimal stockCost
         return new Valuation(account.cash, stocks, cost, proceeds, owed);
     }
 
-    /** Cash, plus stocks, plus what closing every short would leave (or cost). */
     public BigDecimal netWorth() {
         return cash.add(stocks).add(shortProceeds).subtract(shortValue).setScale(2, RoundingMode.HALF_UP);
     }
 
-    /** Gain or loss on everything still open, owned and short. */
     public BigDecimal unrealized() {
         return stocks.subtract(stockCost).add(shortProceeds).subtract(shortValue);
     }

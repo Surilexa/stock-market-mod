@@ -26,14 +26,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** Sends prices and portfolios to clients that have the mod, and handles their requests. Server thread only. */
+/**
+ * Sends prices and portfolios to clients that have the mod, and handles their requests. Server thread only.
+ */
 public final class MarketSync {
     private static long lastSentVersion = -1;
     private static long lastHistoryVersion = -1;
     private static long lastHistorySentAt;
-    /** Sparklines are about 70 pixels wide, so this many points a stock is plenty. */
     private static final int HISTORY_POINTS = 60;
-    /** Today's sparklines go out at most this often; the client adds the live price to their end in between. */
     private static final long HISTORY_INTERVAL_MS = 120_000;
     private static final int LEADERBOARD_TOP = 10;
     private static final long LEADERBOARD_CACHE_MS = 5_000;
@@ -44,6 +44,19 @@ public final class MarketSync {
 
     private MarketSync() {}
 
+    private static final RequestLimit actions = new RequestLimit(20, 2);
+    private static final Map<UUID, Long> lastSync = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static boolean allowed(ServerPlayer player) {
+        if (actions.allow(player.getUUID(), 1, System.currentTimeMillis())) return true;
+        reply(player, TradeResult.fail("That's a lot at once. Wait a few seconds and try again"));
+        return false;
+    }
+
+    private static boolean known(String symbol) {
+        return PriceService.getIfRunning().map(p -> p.knows(symbol)).orElse(false);
+    }
+
     public static void reset() {
         lastSentVersion = -1;
         lastHistoryVersion = -1;
@@ -51,10 +64,11 @@ public final class MarketSync {
         leaderboard = List.of();
         leaderboardAt = 0;
         ticks = 0;
+        actions.clear();
+        lastSync.clear();
         PodSync.reset();
     }
 
-    /** Called every server tick. */
     public static void tick(MinecraftServer server) {
         ticks++;
         OrderService.tick(server);
@@ -87,7 +101,6 @@ public final class MarketSync {
                 }
             });
         }
-        // Portfolios change on trades and when prices move (handled client-side), so only send on change.
         if (ticks % 10 == 0) {
             for (UUID id : AccountStore.get().drainChanged()) {
                 ServerPlayer player = server.getPlayerList().getPlayer(id);
@@ -101,7 +114,7 @@ public final class MarketSync {
     }
 
     public static void onPlayerJoin(ServerPlayer player) {
-        Trader.main(player); // create the account on first join
+        Trader.main(player);
         sendAll(player);
         Notices.deliver(player);
         PodService.onJoin(player);
@@ -172,22 +185,15 @@ public final class MarketSync {
                 account.borrowFees.toPlainString()));
     }
 
-    /** The main account when {@code pod} is null, otherwise its season account. */
     private static Payloads.AccountEntry accountEntry(Pod pod) {
         return pod == null ? new Payloads.AccountEntry("", "Main", 0, "0")
                 : new Payloads.AccountEntry(pod.id, pod.name(), pod.settings.endsAt(), pod.settings.cash().toPlainString());
     }
 
-    /** A decimal for a packet, or "" for none. */
     private static String plain(java.math.BigDecimal value) {
         return value == null ? "" : value.toPlainString();
     }
 
-    /**
-     * The small charts for the stock list: each stock's latest session, with the previous close in
-     * front. With Alpaca keys they come from Alpaca's bars, like the big 1D chart; otherwise from the
-     * prices this server samples every minute.
-     */
     private static Payloads.PriceHistory buildHistory(PriceService prices) {
         Map<String, float[]> out = new java.util.HashMap<>();
         prices.intraday().forEach((symbol, points) -> out.put(symbol, downsample(points, HISTORY_POINTS)));
@@ -201,7 +207,6 @@ public final class MarketSync {
         return new Payloads.PriceHistory(out);
     }
 
-    /** At most {@code max} evenly spread points, always keeping the first and the last. */
     static float[] downsample(List<Float> points, int max) {
         int n = points.size();
         int len = Math.min(n, max);
@@ -213,14 +218,8 @@ public final class MarketSync {
         return out;
     }
 
-    // -------------------------------------------------------------------------------- leaderboard
-
     private static final Map<UUID, Long> lastLeaderboard = new java.util.concurrent.ConcurrentHashMap<>();
 
-    /**
-     * Sends every leaderboard: net worth, and the biggest gains and losses in dollars and percent.
-     * Each has the top players plus the asking player's own place when they're on it but not in the top.
-     */
     public static void handleLeaderboard(ServerPlayer player) {
         if (!allow(lastLeaderboard, player, 1000) || !Services.NETWORK.canSend(player, Payloads.Leaderboard.TYPE)) return;
         long now = System.currentTimeMillis();
@@ -280,15 +279,8 @@ public final class MarketSync {
                 prices.isStreaming(), prices.lastError(), entries);
     }
 
-    // ------------------------------------------------------------------------- request handlers
-
-    /** How old a price can be before a trade fetches a new one first. */
     private static final long TRADE_PRICE_MAX_AGE_MS = 60_000;
 
-    /**
-     * Whether the player still uses the account their screen showed when they clicked. If not (a
-     * season just ended, or they switched on another screen), they're told and nothing happens.
-     */
     private static boolean sameAccount(ServerPlayer player, String shown) {
         Trader t = Trader.of(player);
         if (t.id().equals(shown)) return true;
@@ -297,7 +289,6 @@ public final class MarketSync {
         return false;
     }
 
-    /** Runs a request about a stock once its price is fresh, if the player still uses the account they saw. */
     private static void withFreshPrice(ServerPlayer player, String account, String symbol, java.util.function.Supplier<TradeResult> action) {
         withFreshPrice(player, symbol, () -> {
             if (sameAccount(player, account)) reply(player, action.get());
@@ -305,6 +296,7 @@ public final class MarketSync {
     }
 
     public static void handleTrade(ServerPlayer player, Payloads.TradeRequest request) {
+        if (!allowed(player)) return;
         String symbol = StockConfig.normalizeSymbol(request.symbol());
         if (symbol == null) {
             reply(player, TradeResult.fail("Unknown symbol"));
@@ -318,7 +310,6 @@ public final class MarketSync {
             return;
         }
         if (request.side() == Payloads.Side.SHORT) {
-            // The borrow fee depends on how big the company is.
             PriceService.getIfRunning().ifPresent(prices -> prices.loadCompany(symbol).whenComplete((done, error) ->
                     player.level().getServer().execute(() -> {
                         if (!player.hasDisconnected()) {
@@ -336,6 +327,7 @@ public final class MarketSync {
     }
 
     public static void handleOrder(ServerPlayer player, Payloads.OrderRequest request) {
+        if (!allowed(player)) return;
         String symbol = StockConfig.normalizeSymbol(request.symbol());
         if (symbol == null) {
             reply(player, TradeResult.fail("Unknown symbol"));
@@ -358,6 +350,7 @@ public final class MarketSync {
     }
 
     public static void handleAlert(ServerPlayer player, Payloads.AlertRequest request) {
+        if (!allowed(player)) return;
         String symbol = StockConfig.normalizeSymbol(request.symbol());
         if (symbol == null) {
             reply(player, TradeResult.fail("Unknown symbol"));
@@ -367,6 +360,7 @@ public final class MarketSync {
     }
 
     public static void handleRecurring(ServerPlayer player, Payloads.RecurringRequest request) {
+        if (!allowed(player)) return;
         String symbol = StockConfig.normalizeSymbol(request.symbol());
         if (symbol == null) {
             reply(player, TradeResult.fail("Unknown symbol"));
@@ -381,7 +375,7 @@ public final class MarketSync {
 
     public static void handleStats(ServerPlayer player, Payloads.StatsRequest request) {
         String symbol = StockConfig.normalizeSymbol(request.symbol());
-        if (symbol == null || !allow(lastStats, player, 250)) return;
+        if (symbol == null || !known(symbol) || !allow(lastStats, player, 250)) return;
         StockConfig config = StockConfig.get();
         String note = !config.hasFinnhub() && !config.hasAlpaca() ? "Key stats need a Finnhub or Alpaca key on the server."
                 : !config.hasFinnhub() ? "Market cap and P/E need a Finnhub key on the server."
@@ -395,12 +389,10 @@ public final class MarketSync {
                 })));
     }
 
-    /** Most daily points sent for the net worth chart; a longer history is thinned out. */
     private static final int WORTH_DAYS = 400;
 
     public static void handleWorth(ServerPlayer player) {
         if (!allow(lastWorth, player, 1000)) return;
-        // Up to the moment, so a new player's chart has its first point right away.
         Trader trader = Trader.of(player);
         OrderService.recordWorth(trader, System.currentTimeMillis(), trader.netWorth());
         com.surilexa.stockmarket.account.WorthHistory history = trader.pod() == null ? AccountStore.get().worth(player.getUUID())
@@ -421,12 +413,12 @@ public final class MarketSync {
     }
 
     public static void handleCancelOrder(ServerPlayer player, Payloads.CancelOrderRequest request) {
+        if (!allowed(player)) return;
         if (sameAccount(player, request.account())) reply(player, OrderService.cancel(player, request.orderId()));
     }
 
     private static final Map<java.util.UUID, Long> lastWatch = new java.util.concurrent.ConcurrentHashMap<>();
 
-    /** The stocks on the player's screen; their prices are refreshed first while they look. */
     public static void handleWatch(ServerPlayer player, Payloads.WatchRequest request) {
         if (!allow(lastWatch, player, 500)) return;
         List<String> symbols = new ArrayList<>();
@@ -438,7 +430,6 @@ public final class MarketSync {
         PriceService.getIfRunning().ifPresent(prices -> prices.focus(player.getUUID(), selected, symbols));
     }
 
-    /** Runs {@code action} on the server thread once the symbol's price is at most a minute old (or can't be refreshed). */
     private static void withFreshPrice(ServerPlayer player, String symbol, Runnable action) {
         java.util.Optional<PriceService> prices = PriceService.getIfRunning();
         if (prices.isEmpty()) {
@@ -452,11 +443,11 @@ public final class MarketSync {
     }
 
     public static void handleExchange(ServerPlayer player, Payloads.ExchangeRequest request) {
+        if (!allowed(player)) return;
         int count = request.count() < 0 ? Integer.MAX_VALUE : request.count();
         reply(player, request.deposit() ? TradeService.depositEmeralds(player, count) : TradeService.withdrawEmeralds(player, count));
     }
 
-    /** Opens a market screen on the player's client and sends fresh data with it. */
     public static void openScreen(ServerPlayer player, int kind, net.minecraft.core.BlockPos pos) {
         if (!Services.NETWORK.canSend(player, Payloads.OpenScreen.TYPE)) {
             player.sendSystemMessage(net.minecraft.network.chat.Component.literal(
@@ -473,6 +464,7 @@ public final class MarketSync {
             reply(player, TradeResult.fail("\"" + request.symbol() + "\" isn't a valid ticker symbol"));
             return;
         }
+        if (!allowed(player)) return;
         PriceService.getIfRunning().ifPresent(prices -> prices.lookup(symbol).whenComplete((quote, error) ->
                 player.level().getServer().execute(() -> {
                     if (error != null || quote.isEmpty()) {
@@ -487,7 +479,6 @@ public final class MarketSync {
     private static final Map<java.util.UUID, Long> lastSearch = new java.util.concurrent.ConcurrentHashMap<>();
     private static final Map<java.util.UUID, long[]> chartBudget = new java.util.concurrent.ConcurrentHashMap<>();
 
-    /** At most 8 chart requests per player every 2 seconds (switching tabs quickly is fine, flooding is not). */
     private static boolean allowChart(ServerPlayer player) {
         long now = System.currentTimeMillis();
         long[] b = chartBudget.computeIfAbsent(player.getUUID(), k -> new long[]{now, 0});
@@ -500,7 +491,6 @@ public final class MarketSync {
         }
     }
 
-    /** True at most every {@code ms} per player, so a client can't flood the server or the API. */
     private static boolean allow(Map<java.util.UUID, Long> last, ServerPlayer player, long ms) {
         long now = System.currentTimeMillis();
         Long prev = last.get(player.getUUID());
@@ -523,7 +513,6 @@ public final class MarketSync {
                 }));
     }
 
-    /** Runs a name search and attaches cached prices. Safe to call from any thread. */
     public static Payloads.SearchResults search(String query) {
         List<Payloads.SearchGroup> groups = new ArrayList<>();
         Map<String, Quote> quotes = PriceService.getIfRunning().map(PriceService::snapshot).orElse(Map.of());
@@ -535,11 +524,9 @@ public final class MarketSync {
                 Quote q = quotes.get(m.info().symbol());
                 matches.add(new Payloads.SearchMatch(m.info().symbol(), m.info().name(), q != null ? q.price() : 0, m.exact()));
             }
-            // A ticker the list doesn't know yet (a new listing) can still be looked up directly.
             String asSymbol = StockConfig.normalizeSymbol(g.term());
             if (asSymbol != null && matches.stream().noneMatch(m -> m.symbol().equals(asSymbol) || m.exact()) && g.term().length() <= 5
                     && !g.term().contains(" ")) {
-                // It takes the place of the weakest match in a full list.
                 if (matches.size() >= Payloads.SearchResults.MAX_MATCHES) matches.remove(matches.size() - 1);
                 matches.add(new Payloads.SearchMatch(asSymbol, "Look up ticker " + asSymbol, 0, false));
             }
@@ -550,7 +537,7 @@ public final class MarketSync {
 
     public static void handleChart(ServerPlayer player, Payloads.ChartRequest request) {
         String symbol = StockConfig.normalizeSymbol(request.symbol());
-        if (symbol == null || !allowChart(player)) return;
+        if (symbol == null || !known(symbol) || !allowChart(player)) return;
         PriceService.getIfRunning().ifPresent(prices -> prices.chart(symbol, request.range()).whenComplete((chart, error) ->
                 player.level().getServer().execute(() -> {
                     if (error != null || chart == null || player.hasDisconnected()) return;
@@ -564,7 +551,7 @@ public final class MarketSync {
     public static void handleNews(ServerPlayer player, Payloads.NewsRequest request) {
         String raw = request.symbol().trim();
         String symbol = raw.isEmpty() ? "" : StockConfig.normalizeSymbol(raw);
-        if (symbol == null || !allow(lastNews, player, 1000)) return;
+        if (symbol == null || !symbol.isEmpty() && !known(symbol) || !allow(lastNews, player, 1000)) return;
         PriceService.getIfRunning().ifPresent(prices -> prices.news(symbol).whenComplete((news, error) ->
                 player.level().getServer().execute(() -> {
                     if (error != null || news == null || player.hasDisconnected()) return;
@@ -584,6 +571,7 @@ public final class MarketSync {
     }
 
     public static void handleSyncRequest(ServerPlayer player) {
+        if (!allow(lastSync, player, 250)) return;
         sendAll(player);
     }
 

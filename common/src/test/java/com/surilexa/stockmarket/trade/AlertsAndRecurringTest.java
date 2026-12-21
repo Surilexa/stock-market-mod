@@ -15,7 +15,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AlertsAndRecurringTest {
     private static final long HOUR = 3_600_000L;
-    /** 9:30 AM in New York on Thursday, December 17, 2026. */
     private static final long THURSDAY = MarketHours.openOn("2026-12-17");
     private final StockConfig config = new StockConfig();
 
@@ -30,8 +29,6 @@ class AlertsAndRecurringTest {
     private static Quote now(double price, double previousClose) {
         return quote(price, previousClose, THURSDAY + HOUR, THURSDAY + HOUR);
     }
-
-    // ------------------------------------------------------------------------------------ alerts
 
     @Test
     void priceAlertWaitsInTheRightDirection() {
@@ -79,8 +76,6 @@ class AlertsAndRecurringTest {
         assertFalse(PriceAlerts.add(a, "NVDA", "210", d("180"), 0, config).result().success(), "turned off");
     }
 
-    // --------------------------------------------------------------------------------- recurring
-
     @Test
     void schedulesReadTheWayPeopleTypeThem() {
         assertEquals("daily", RecurringBuys.parseSchedule("Daily"));
@@ -123,7 +118,6 @@ class AlertsAndRecurringTest {
         assertEquals(0, a.cash.compareTo(d("50.00")));
         assertEquals(MarketHours.openOn("2026-12-28") + 5 * 60_000L, added.buy().nextAt);
 
-        // Short on cash: skipped whole, not bought with what's left.
         Ledger.Fill skipped = RecurringBuys.run(a, added.buy(), d("500"), added.buy().nextAt, config);
         assertFalse(skipped.success());
         assertEquals("it needs $100.00 and you have $50.00 free", skipped.result().message());

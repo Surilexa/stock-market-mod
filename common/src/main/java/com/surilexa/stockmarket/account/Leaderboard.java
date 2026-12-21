@@ -12,35 +12,21 @@ import java.util.UUID;
 
 /** Ranks players for the Computer's Leaderboard app. Pure Java so it can be unit tested. */
 public final class Leaderboard {
-    /** Below this much money put in, a percent return isn't meaningful (it divides by almost nothing). */
     private static final BigDecimal MIN_BASE = BigDecimal.ONE;
     private static final BigDecimal HUNDRED = new BigDecimal("100");
 
-    /**
-     * One player's standing. {@code profit} is what their trading made: gains locked in by selling,
-     * plus the gain on what they still hold or are short. {@code percent} is that profit as a percent of the
-     * money they put in (starting cash plus emeralds deposited, minus emeralds taken out), or null
-     * when they've taken out about everything they put in.
-     */
     public record Ranked(UUID id, String name, BigDecimal netWorth, BigDecimal profit, BigDecimal percent) {}
 
-    /** The boards the app shows, in the order of the payload. */
     public enum Board {
-        /** Everyone, by net worth. */
         NET_WORTH,
-        /** Players up overall, by dollars made. */
         GAIN_DOLLARS,
-        /** Players up overall, by percent return. */
         GAIN_PERCENT,
-        /** Players down overall, by dollars lost. */
         LOSS_DOLLARS,
-        /** Players down overall, by percent lost. */
         LOSS_PERCENT
     }
 
     private Leaderboard() {}
 
-    /** Every account by net worth at the latest prices (see {@link Valuation}), highest first. */
     public static List<Ranked> rank(Map<UUID, Account> accounts, Map<String, Quote> quotes) {
         List<Ranked> out = new ArrayList<>();
         accounts.forEach((id, a) -> {
@@ -54,20 +40,12 @@ public final class Leaderboard {
         return out;
     }
 
-    /**
-     * Profit as a percent of the money put in. Net worth is always what was put in plus what trading
-     * made, so what was put in is net worth minus profit; no deposit history is needed.
-     */
     static BigDecimal percent(BigDecimal netWorth, BigDecimal profit) {
         BigDecimal base = netWorth.subtract(profit);
         if (base.compareTo(MIN_BASE) < 0) return null;
         return profit.multiply(HUNDRED).divide(base, 2, RoundingMode.HALF_UP);
     }
 
-    /**
-     * The players on one board, best first: everyone for net worth, only players who are up for the
-     * gain boards, and only players who are down for the loss boards (the biggest loss first).
-     */
     public static List<Ranked> board(List<Ranked> all, Board board) {
         List<Ranked> out = new ArrayList<>();
         for (Ranked r : all) {

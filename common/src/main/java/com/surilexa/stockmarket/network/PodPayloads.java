@@ -17,9 +17,10 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 
-/** The packets of the Competitions app. As with {@link Payloads}, the server re-checks every request. */
+/**
+ * The packets of the Competitions app. As with {@link Payloads}, the server re-checks every request.
+ */
 public final class PodPayloads {
-    /** Most pods one packet carries. */
     private static final int MAX_PODS = 100;
     private static final int MAX_PARCELS = 100;
 
@@ -35,7 +36,6 @@ public final class PodPayloads {
         return n;
     }
 
-    /** Longest description in a packet. The server refuses one over {@link PodSettings#MAX_DESCRIPTION} with a message. */
     private static final int MAX_TEXT = 2 * PodSettings.MAX_DESCRIPTION;
 
     private static void writeSettings(FriendlyByteBuf buf, PodSettings s) {
@@ -61,44 +61,20 @@ public final class PodPayloads {
                 buf.readVarInt(), buf.readBoolean(), buf.readBoolean(), Repeat.byId(buf.readVarInt()), buf.readBoolean(), buf.readUtf(MAX_TEXT));
     }
 
-    // ------------------------------------------------------------------------- server -> client
-
-    /** A member with their standing. {@code place} is 0 for someone who left. Amounts are decimal strings. */
     public record MemberEntry(int place, String name, String netWorth, String percent, boolean you) {
         public boolean left() {
             return place <= 0;
         }
     }
 
-    /** One place's reward. */
     public record PrizeEntry(String cash, List<ItemStack> items) {
         public boolean isEmpty() {
             return items.isEmpty() && new BigDecimal(cash).signum() <= 0;
         }
     }
 
-    /** A player who hasn't answered yet, and when their invitation runs out. */
     public record WaitingEntry(String name, long until) {}
 
-    /**
-     * A pod the player created, joined or is invited to, or a server-wide season.
-     *
-     * @param yours     the player created it, or is an admin and it's the server's
-     * @param joined    the player is in it, and hasn't left
-     * @param invited   the player can accept or decline
-     * @param state     a {@link Pod.State} ordinal
-     * @param endedAt   when it really ended, or 0
-     * @param members   the best or first {@link Pod#MAX_MEMBERS}, and the player
-     * @param waiting   the players who haven't answered their invitation
-     * @param prizes    for 1st, 2nd and 3rd place
-     * @param server    it's a server-wide season
-     * @param joinable  the player can join, also after turning it down
-     * @param announced players can see the server-wide season
-     * @param season    1 for the first season of one that repeats
-     * @param players   how many are in it and haven't left
-     * @param next      the season after this one, or null
-     * @param inviteEnds when the player's own invitation runs out, or 0
-     */
     public record PodEntry(String id, String owner, boolean yours, boolean joined, boolean invited, int state, PodSettings settings,
                            long endedAt, List<MemberEntry> members, List<WaitingEntry> waiting, List<PrizeEntry> prizes, boolean server,
                            boolean joinable, boolean announced, int season, int players, PodSettings next, long inviteEnds) {
@@ -114,7 +90,6 @@ public final class PodPayloads {
             return state == Pod.State.ENDED.ordinal();
         }
 
-        /** The receiving player's own row, or null. */
         public MemberEntry you() {
             for (MemberEntry m : members) if (m.you()) return m;
             return null;
@@ -190,16 +165,8 @@ public final class PodPayloads {
         }
     }
 
-    /** An item waiting to be picked up, like "1st place in Winter Cup". */
     public record ParcelEntry(ItemStack item, String note) {}
 
-    /**
-     * The player's pods, newest first, and the rewards waiting for them. Sent on request and whenever
-     * something about their pods changes.
-     *
-     * @param enabled whether players can make pods on this server
-     * @param admin   whether the player can set up server-wide seasons
-     */
     public record PodsData(boolean enabled, boolean admin, List<PodEntry> pods, List<ParcelEntry> parcels) implements CustomPacketPayload {
         public static final Type<PodsData> TYPE = id("pods_data");
         public static final StreamCodec<RegistryFriendlyByteBuf, PodsData> CODEC = CustomPacketPayload.codec(
@@ -234,9 +201,6 @@ public final class PodPayloads {
         }
     }
 
-    // ------------------------------------------------------------------------- client -> server
-
-    /** Asks for the player's pods. The Competitions app sends it every few seconds while it's open. */
     public record PodsRequest() implements CustomPacketPayload {
         public static final Type<PodsRequest> TYPE = id("pods_request");
         public static final PodsRequest INSTANCE = new PodsRequest();
@@ -248,13 +212,6 @@ public final class PodPayloads {
         }
     }
 
-    /**
-     * Makes a pod ({@code podId} is "") or changes the settings of one that hasn't started. For one
-     * that repeats and is on, it changes the season after it.
-     *
-     * @param server  make a server-wide season, for admins
-     * @param invites names of players to invite to a new pod right away
-     */
     public record PodEdit(String podId, PodSettings settings, boolean server, List<String> invites) implements CustomPacketPayload {
         public static final Type<PodEdit> TYPE = id("pod_edit");
         public static final StreamCodec<FriendlyByteBuf, PodEdit> CODEC = CustomPacketPayload.codec(
@@ -272,7 +229,6 @@ public final class PodPayloads {
         }
     }
 
-    /** The names of players who have played on this server, to pick from when inviting. */
     public record PodPlayers(List<String> names) implements CustomPacketPayload {
         public static final int MAX = 5_000;
         public static final Type<PodPlayers> TYPE = id("pod_players");
@@ -297,34 +253,22 @@ public final class PodPayloads {
         return names;
     }
 
-    /** What a {@link PodAction} does. The order is part of the packet, so only add to the end. */
     public enum Action {
-        /** {@code text} is the player to invite. */
         INVITE,
-        /** {@code text} is the member to remove, or the invited player to take the invitation back from. */
         REMOVE,
         ACCEPT,
         DECLINE,
         LEAVE,
         START,
         CANCEL,
-        /** Trade with this season's account, or with the main account when {@code podId} is "". */
         USE,
-        /** Put the items that are waiting into the player's inventory. */
         CLAIM,
-        /** Add {@code text} dollars to the reward for place {@code number} (0 to 2). */
         PRIZE_CASH,
-        /** Take back the whole reward for place {@code number}. */
         PRIZE_BACK,
-        /** Open the inventory with the items that are waiting. */
         OPEN_REWARDS,
-        /** Invite everyone to a server-wide season. */
         ANNOUNCE,
-        /** Come back as often as the {@link Repeat} with ordinal {@code number}. */
         REPEAT,
-        /** Ask for the {@link PodPlayers}. */
         PLAYERS,
-        /** Invite players who are new on the server to this server-wide season: {@code number} is 1 for yes. */
         INVITE_NEW
     }
 
@@ -349,11 +293,6 @@ public final class PodPayloads {
         }
     }
 
-    /**
-     * Adds items from the player's inventory to the reward for {@code place} (0 to 2).
-     *
-     * @param item the id of the item the player picked, to make sure the slot still holds it
-     */
     public record PrizeItem(String podId, int place, int slot, int count, String item) implements CustomPacketPayload {
         public static final Type<PrizeItem> TYPE = id("prize_item");
         public static final StreamCodec<FriendlyByteBuf, PrizeItem> CODEC = CustomPacketPayload.codec(

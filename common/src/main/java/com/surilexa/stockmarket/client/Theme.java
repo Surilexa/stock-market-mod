@@ -4,9 +4,6 @@ package com.surilexa.stockmarket.client;
  * Colors for the Computer, in three styles the player picks in Settings: a Windows XP-like look
  * (blue title bars, green Apps button, hillside wallpaper, dark app windows), Dark and Light.
  * Screens read the fields below while drawing, so a change shows on the next frame.
- *
- * <p>The Phone always draws with {@link Style#XP} (see {@link #use}), since it isn't part of the
- * Computer.
  */
 public final class Theme {
     public enum Style {
@@ -23,34 +20,24 @@ public final class Theme {
         }
     }
 
-    // App windows
     public static int BODY, BORDER, TEXT, LABEL, DIM, HOVER, SELECTED, ACCENT, GOLD, GREEN, RED;
-    /** A box drawn on the window body (the chart in the ticket), and the same box under the mouse. */
     public static int PANEL, PANEL_HOT;
     public static int TRACK, THUMB, THUMB_HOT;
-    /** Buttons and text boxes in Dark and Light (the Windows XP style uses Minecraft's own). */
     public static int BUTTON_FACE, BUTTON_FACE_HOT, BUTTON_OFF, BUTTON_LINE, FIELD, FIELD_LINE;
-    /** Whether text gets Minecraft's drop shadow. Off for Light, where it would look smudged. */
     public static boolean SHADOW;
 
-    // Charts
     public static int GRID, DASH, CHART_LABEL, CROSSHAIR, DOT, TAB_ON, TAB_ON_TEXT, TAB_HOVER, TAB_IDLE;
 
-    // Menus and small windows that float over an app
     public static int POPUP_BG, POPUP_BORDER, POPUP_TITLE, POPUP_TITLE_TEXT, MENU_CURRENT, MENU_HOVER, NOTE, GRIP, GRIP_HOT,
             CLOSE_HOT, CLOSE_GLYPH;
 
-    // Desktop
     public static int SKY_TOP, SKY_BOTTOM, CLOUD, HILL_FAR, HILL_FAR_TOP, HILL_NEAR, HILL_NEAR_TOP, ICON_TEXT, ICON_HOVER,
             ICON_HOVER_LINE, CARD_EDGE, CARD_BG;
-    /** Stars in the sky (Dark only). */
     public static boolean STARS;
 
-    // Taskbar
     public static int BAR_TOP, BAR_BOTTOM, BAR_EDGE, BAR_TEXT, START_TOP, START_BOTTOM, START_HOT, START_EDGE, START_TEXT,
             APP_ON, APP_ON_EDGE, APP_HOT, APP_IDLE, APP_IDLE_EDGE, TRAY_TOP, TRAY_BOTTOM, TRAY_EDGE;
 
-    // Window frames
     public static int FRAME, TITLE_TOP, TITLE_BOTTOM, TITLE_SHINE, TITLE_TEXT, BUTTON_EDGE, BUTTON, BUTTON_HOT, CLOSE, CLOSE_BUTTON_HOT,
             BUTTON_GLYPH;
 
@@ -66,7 +53,6 @@ public final class Theme {
         return style;
     }
 
-    /** Switches every color to {@code next}. Returns the style that was in use, so it can be put back. */
     public static Style use(Style next) {
         Style before = style;
         if (next == style) return before;
@@ -79,7 +65,6 @@ public final class Theme {
         return before;
     }
 
-    /** The style the player picked in Settings. Called when a Computer screen draws. */
     public static void useComputer() {
         use(ComputerSettings.theme());
     }

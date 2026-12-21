@@ -33,14 +33,9 @@ public final class ChartService {
     public static final String[] LABELS = {"1D", "1W", "1M", "1Y"};
 
     private static final ZoneId NEW_YORK = ZoneId.of("America/New_York");
-    /** How long a chart is reused. Today's chart gets a new point every minute, so it's rebuilt often. */
     private static final long[] TTL_MS = {30_000, 300_000, 1_800_000, 10_800_000};
     private static final int MAX_POINTS = 400;
 
-    /**
-     * One chart. {@code times} are epoch seconds and may be empty when only the order of points is known.
-     * {@code baseline} is what change is measured against: the previous close for 1D, the first point otherwise.
-     */
     public record Chart(String symbol, int range, double baseline, long[] times, float[] values, String note) {}
 
     private record Cached(Chart chart, long at) {}
@@ -104,12 +99,11 @@ public final class ChartService {
             if (firstMinute >= 0) {
                 ZonedDateTime t = Instant.ofEpochSecond(b.time()).atZone(NEW_YORK);
                 int minute = t.getHour() * 60 + t.getMinute();
-                if (minute < firstMinute || minute >= 960) continue; // regular session only
+                if (minute < firstMinute || minute >= 960) continue;
             }
             kept.add(b);
         }
         if (range == DAY && !kept.isEmpty()) {
-            // Only the most recent session (yesterday's on a weekend or before the open).
             LocalDate last = Instant.ofEpochSecond(kept.get(kept.size() - 1).time()).atZone(NEW_YORK).toLocalDate();
             kept.removeIf(b -> !Instant.ofEpochSecond(b.time()).atZone(NEW_YORK).toLocalDate().equals(last));
         }
@@ -169,9 +163,6 @@ public final class ChartService {
         return new Chart(symbol, range, v.length > 0 ? v[0] : 0, t, v, note);
     }
 
-    // ------------------------------------------------------------------------------ small charts
-
-    /** Most prices in one small chart in the stock list (the previous close goes in front). */
     public static final int LINE_POINTS = 59;
     private static final int LINE_BATCH = 100;
     private static final int LINE_STEP_MINUTES = 5;
@@ -179,25 +170,13 @@ public final class ChartService {
     private static final long LINE_REFRESH_CLOSED_MS = 30 * 60_000;
     private static final long LINE_RETRY_MS = 5 * 60_000;
 
-    /** The latest session's prices for each stock, from Alpaca's 5-minute bars, oldest first. */
     private volatile Map<String, float[]> lines = Map.of();
     private volatile long linesDueAt;
 
-    /**
-     * The small charts in the stock list, from Alpaca, so they match the big 1D chart: the latest
-     * session's prices for each stock, oldest first (today's, or the last trading day's while the
-     * market is closed). Empty without Alpaca keys; the server's own samples are used then.
-     */
     public Map<String, float[]> lines() {
         return lines;
     }
 
-    /**
-     * Fetches the small charts from Alpaca when they're due: every 2 minutes while the market is
-     * open, every 30 minutes while it's closed. About one request per 100 stocks each time.
-     *
-     * @return true when they changed
-     */
     boolean refreshLines(Collection<String> symbols, boolean open) {
         if (!alpaca.isConfigured()) {
             if (lines.isEmpty()) return false;
@@ -211,7 +190,6 @@ public final class ChartService {
         LocalDate day = lastSession(now, open);
         Map<String, List<AlpacaProvider.Bar>> bars = new HashMap<>();
         try {
-            // A holiday has no bars, so step back to the trading day before (at most a few times).
             for (int attempt = 0; attempt < 4; attempt++) {
                 Instant start = day.atTime(9, 30).atZone(NEW_YORK).toInstant();
                 for (int i = 0; i < list.size(); i += LINE_BATCH) {
@@ -234,11 +212,6 @@ public final class ChartService {
         return true;
     }
 
-    /**
-     * One session's closes from 9:30 to the last bar, one per 5 minutes, then cut down to
-     * {@link #LINE_POINTS}. A 5 minutes with no trades repeats the price before it, so the line keeps
-     * time evenly.
-     */
     static float[] sessionLine(List<AlpacaProvider.Bar> bars, LocalDate day) {
         int slots = (960 - 570) / LINE_STEP_MINUTES;
         float[] bySlot = new float[slots];
@@ -247,7 +220,7 @@ public final class ChartService {
             ZonedDateTime t = Instant.ofEpochSecond(b.time()).atZone(NEW_YORK);
             if (!t.toLocalDate().equals(day)) continue;
             int minute = t.getHour() * 60 + t.getMinute();
-            if (minute < 570 || minute >= 960) continue; // regular session only
+            if (minute < 570 || minute >= 960) continue;
             int slot = (minute - 570) / LINE_STEP_MINUTES;
             bySlot[slot] = (float) b.close();
             last = Math.max(last, slot);
@@ -268,10 +241,6 @@ public final class ChartService {
         return out;
     }
 
-    /**
-     * The trading day the small charts show: today while the market is open or after today's close,
-     * otherwise the weekday before (Friday on a weekend or Monday morning).
-     */
     static LocalDate lastSession(long nowMs, boolean open) {
         ZonedDateTime now = Instant.ofEpochMilli(nowMs).atZone(NEW_YORK);
         LocalDate day = now.toLocalDate();

@@ -21,13 +21,11 @@ import java.util.List;
 public class LeaderboardScreen extends ComputerScreen {
     private static final int W = 340;
     private static final int H = 232;
-    /** The smallest the window gets: the tabs and a few rows, which scroll. */
     private static final int MIN_W = 310;
     private static final int MIN_H = 120;
     private static final int ROW_H = 12;
     private static final int TAB_H = 13;
     private static final int[] MEDALS = {0xFFFFCC44, 0xFFD0D8E0, 0xFFE0915A};
-    /** Medal numbers on the Light theme, where the medal colors themselves would be too pale to read. */
     private static final int[] MEDALS_ON_LIGHT = {0xFF9A6700, 0xFF6E7781, 0xFFB5591F};
     private static final String PROFIT_TIP = "What trading made: gains locked in by selling, plus the gain on stocks still held.";
     private static final String RETURN_TIP = "Profit as a percent of what the player put in: starting cash plus emeralds deposited, "
@@ -47,13 +45,9 @@ public class LeaderboardScreen extends ComputerScreen {
         }
     }
 
-    /** Kept while the game runs, so the app opens where the player left it. */
     private static Tab tab = Tab.NET_WORTH;
-    /** Winners and Losers rank by percent return instead of dollars. */
     private static boolean byPercent;
-    /** The first row in view, when the window is too small for all of them. */
     private int scroll;
-
 
     public LeaderboardScreen(BlockPos computerPos) {
         super(Component.translatable("screen.stockmarket.leaderboard"), computerPos);
@@ -101,8 +95,6 @@ public class LeaderboardScreen extends ComputerScreen {
         };
     }
 
-    // -------------------------------------------------------------------------------- layout
-
     private int contentX() {
         return frameX + 10;
     }
@@ -128,7 +120,6 @@ public class LeaderboardScreen extends ComputerScreen {
         return x;
     }
 
-    /** The Dollars and Percent switch on the right of the tabs: {x of Dollars, x of Percent, its width}. */
     private int[] unitSwitch() {
         int w = Math.max(font.width("Dollars"), font.width("Percent")) + 12;
         int right = contentX() + contentW();
@@ -154,8 +145,6 @@ public class LeaderboardScreen extends ComputerScreen {
     private int netRight() {
         return returnRight() - 128;
     }
-
-    // -------------------------------------------------------------------------------- drawing
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor g, int realMouseX, int realMouseY, float partial) {
@@ -202,7 +191,6 @@ public class LeaderboardScreen extends ComputerScreen {
         } else if (board == null || board.entries().isEmpty()) {
             g.textWithWordWrap(font, Component.literal(emptyMessage()), x + 2, ry + 2, w - 4, Theme.DIM, Theme.SHADOW);
         } else {
-            // Null stands for the gap before the player's own row, below the top ten.
             List<Payloads.LeaderEntry> lines = new ArrayList<>();
             int previousRank = 0;
             for (Payloads.LeaderEntry e : board.entries()) {
@@ -287,7 +275,6 @@ public class LeaderboardScreen extends ComputerScreen {
         }
     }
 
-    /** A place's number at the start of a row, on gold, silver or bronze for the first three. */
     static void drawRank(GuiGraphicsExtractor g, Font font, int rank, int x, int ry) {
         boolean medal = rank <= 3;
         int[] medals = Theme.style() == Theme.Style.LIGHT ? MEDALS_ON_LIGHT : MEDALS;
@@ -331,8 +318,6 @@ public class LeaderboardScreen extends ComputerScreen {
         g.text(font, text, rightX - font.width(text), y, color, Theme.SHADOW);
     }
 
-    // ---------------------------------------------------------------------------------- input
-
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         double mx = event.x();
@@ -359,7 +344,6 @@ public class LeaderboardScreen extends ComputerScreen {
                 }
             }
         }
-        // On Winners and Losers, the Profit and Return headers pick what to rank by.
         int hy = headerY();
         if (showsUnits() && overHeader(profitRight(), "Profit", hy, (int) mx, (int) my)) {
             byPercent = false;

@@ -15,7 +15,6 @@ import java.util.function.IntConsumer;
  * screen that opens it draws it last and gives it the mouse and keys first.
  */
 public final class DropdownMenu {
-    /** One choice: its name, a dim note on the right (may be empty), and a tooltip (may be empty). */
     public record Option(String label, String note, String tip) {}
 
     private static final int ROW_H = 12;
@@ -35,15 +34,10 @@ public final class DropdownMenu {
     private double lastMouseX = Double.NaN;
     private double lastMouseY = Double.NaN;
 
-    /**
-     * @param current the choice in use now (marked), or -1
-     * @param onPick  called with the index of the picked choice
-     */
     public DropdownMenu(AbstractWidget anchor, List<Option> options, int current, IntConsumer onPick, Font font, int screenW, int screenH) {
         this(anchor, anchor.getX(), anchor.getY(), anchor.getWidth(), anchor.getHeight(), options, current, onPick, font, screenW, screenH);
     }
 
-    /** A menu that hangs from a drawn area instead of a widget, like the desktop's Apps button. */
     public DropdownMenu(int ax, int ay, int aw, int ah, List<Option> options, int current, IntConsumer onPick, Font font, int screenW, int screenH) {
         this(null, ax, ay, aw, ah, options, current, onPick, font, screenW, screenH);
     }
@@ -55,7 +49,6 @@ public final class DropdownMenu {
         this.current = current;
         this.onPick = onPick;
 
-        // Below the button when the whole list fits there, otherwise wherever there's more room.
         int below = ay + ah;
         int fitBelow = (screenH - 4 - below) / ROW_H;
         int fitAbove = (ay - 4) / ROW_H;
@@ -75,12 +68,10 @@ public final class DropdownMenu {
         this.scroll = clampScroll(highlight - rows / 2);
     }
 
-    /** True while this menu belongs to {@code widget}, so a second click on the button closes it. */
     public boolean isFor(AbstractWidget widget) {
         return anchor == widget;
     }
 
-    /** False once the button it hangs from is hidden or turned off; the screen should close it then. */
     public boolean anchorShown() {
         return anchor == null || anchor.visible && anchor.active;
     }
@@ -104,7 +95,6 @@ public final class DropdownMenu {
     }
 
     public void draw(GuiGraphicsExtractor g, Font font, int mouseX, int mouseY) {
-        // The mouse only moves the highlight when it moves, so Up and Down aren't undone by a resting mouse.
         if (mouseX != lastMouseX || mouseY != lastMouseY) {
             lastMouseX = mouseX;
             lastMouseY = mouseY;
@@ -132,7 +122,6 @@ public final class DropdownMenu {
         }
         int hover = indexAt(mouseX, mouseY);
         if (hover >= 0 && !options.get(hover).tip().isEmpty()) {
-            // Beside the menu when there's room, so the other choices stay readable.
             g.setTooltipForNextFrame(font, font.split(Component.literal(options.get(hover).tip()), 200), (screenW, screenH, mx, my, tipW, tipH) -> {
                 int tx = x + w + 5 + tipW <= screenW - 4 ? x + w + 5 : x - 5 - tipW >= 4 ? x - 5 - tipW : Math.max(4, Math.min(mx + 12, screenW - 4 - tipW));
                 return new Vector2i(tx, Math.max(4, Math.min(my - 12, screenH - 4 - tipH)));
@@ -140,10 +129,6 @@ public final class DropdownMenu {
         }
     }
 
-    /**
-     * A click while the menu is open. Returns true when the menu should close: a choice was picked,
-     * or the click was somewhere else. A click on the menu's edge keeps it open.
-     */
     public boolean clicked(double mx, double my) {
         int i = indexAt(mx, my);
         if (i >= 0) {
@@ -153,19 +138,16 @@ public final class DropdownMenu {
         return !contains(mx, my);
     }
 
-    /** The mouse wheel over the menu scrolls a long list. */
     public void scrolled(double amount) {
         scroll = clampScroll(scroll - (int) Math.signum(amount));
     }
 
-    /** Up (-1) or Down (+1) moves the highlight. */
     public void move(int by) {
         highlight = Math.max(0, Math.min(options.size() - 1, highlight + by));
         if (highlight < scroll) scroll = highlight;
         if (highlight >= scroll + rows) scroll = highlight - rows + 1;
     }
 
-    /** Enter picks the highlighted choice. */
     public void pickHighlighted() {
         if (highlight >= 0 && highlight < options.size()) onPick.accept(highlight);
     }

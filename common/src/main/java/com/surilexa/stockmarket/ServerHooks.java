@@ -28,10 +28,10 @@ public final class ServerHooks {
         startPrices(server);
         MarketSync.reset();
         com.surilexa.stockmarket.pod.PodService.reset();
+        com.surilexa.stockmarket.network.ServerSetup.reset();
         running = true;
     }
 
-    /** Starts price fetching, including every stock someone owns, is short or has an order for. */
     private static void startPrices(MinecraftServer server) {
         PriceService.start(dataDir(server));
         PriceService.get().track(com.surilexa.stockmarket.trade.OrderService.allSymbols());
@@ -48,10 +48,11 @@ public final class ServerHooks {
     }
 
     public static void onPlayerJoin(ServerPlayer player) {
-        if (running) MarketSync.onPlayerJoin(player);
+        if (!running) return;
+        MarketSync.onPlayerJoin(player);
+        com.surilexa.stockmarket.network.ServerSetup.onJoin(player);
     }
 
-    /** Re-reads the config file and restarts price fetching. */
     public static void reload(MinecraftServer server) {
         StockConfig.load(Services.PLATFORM.getConfigDir());
         startPrices(server);

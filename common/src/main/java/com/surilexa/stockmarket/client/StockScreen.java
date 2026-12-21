@@ -35,31 +35,22 @@ import java.util.Locale;
 public class StockScreen extends ComputerScreen implements ClientMarketData.SearchResultsListener {
     private enum Tab { PORTFOLIO, MARKET, ORDERS, NEWS, BANK }
 
-    /** Which orders the Orders tab lists. */
     private enum OrderFilter { ALL, LIMITS, STOPS, ALERTS, REPEAT }
 
-    /** The smallest the window gets, and its size until the player resizes it. */
     private static final int MIN_W = 420;
     private static final int MIN_H = 252;
     private static final int MIN_TICKET_W = 152;
     private static final int MAX_TICKET_W = 220;
-    /** The list's width in the smallest window, which its columns are laid out for. */
     private static final int MIN_LIST_W = 244;
     private static final int ROW_H = 12;
-    /** The window's size now. The list, the ticket and their charts share the room. */
     private int W = MIN_W;
     private int H = MIN_H;
     private int TICKET_W = MIN_TICKET_W;
     private int LIST_W = MIN_LIST_W;
-    /** Width of the order type dropdown button (Market, Limit, Stop or Trail). */
     private static final int KIND_W = 48;
-    /** Width of the In $ / Shares button: wide enough for "Shares". */
     private static final int MODE_W = 40;
-    /** Height of the ticket's small chart in the smallest window. */
     private static final int CHART_H = 28;
-    /** How far (in GUI pixels) a press on a list must move before it scrolls instead of clicking. */
     private static final int DRAG_START = 3;
-
 
     private static final DateTimeFormatter WHEN = DateTimeFormatter.ofPattern("EEE MMM d, h:mm a", Locale.US).withZone(ZoneId.systemDefault());
     private static final DateTimeFormatter WHEN_TIME = DateTimeFormatter.ofPattern("h:mm a", Locale.US).withZone(ZoneId.systemDefault());
@@ -68,33 +59,26 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
     private static Tab tab = Tab.PORTFOLIO;
     private static OrderFilter orderFilter = OrderFilter.ALL;
     static final MarketView view = new MarketView();
-    /** The stock whose headlines the News tab shows, or "" for market news. */
     private static String newsSymbol = "";
     private static String selected;
     private static int ticketRange;
-    /** Whether the ticket shows the company's key numbers instead of today's prices. */
     private static boolean keyStats;
     private int worthX = -1;
     private int worthY;
 
-    /** Where the account button in the title bar is: x and width, or null when it isn't shown. */
     private int[] accountChip;
-    /** What the ticket's buttons do, as their labels say. Kept together, so a click never does anything else. */
     private Payloads.Side buySide = Payloads.Side.BUY;
     private Payloads.Side sellSide = Payloads.Side.SELL;
     private Payloads.Side sellAllSide = Payloads.Side.SELL;
-    /** A press on a list: it clicks the row when the button comes up, unless the mouse moved far enough to scroll. */
     private boolean pressedList;
     private boolean dragScrolling;
     private boolean draggingBar;
     private double pressY;
     private int pressScroll;
     private Runnable pressAction;
-    /** The star next to the ticket's symbol, for clicks. */
     private int starX = -1;
     private int starY;
 
-    /** A spot drawn this frame that does something when clicked, like the ticket's stop line. */
     private record Hit(int x1, int y1, int x2, int y2, Runnable action) {
         boolean contains(double mx, double my) {
             return mx >= x1 && mx < x2 && my >= y1 && my < y2;
@@ -103,7 +87,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
 
     private final List<Hit> hits = new ArrayList<>();
     private boolean searching;
-    /** The tab whose search box sent the search being waited for. */
     private Tab searchTab;
     private int chartX;
     private int chartY;
@@ -126,11 +109,9 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
     private Button kindButton;
     private EditBox limitBox;
     private Button durationButton;
-    /** The stock and order type whose starting value was last put in the price box, so it's filled in once for each. */
     private String limitFilledFor;
     private Button scopeButton;
     private Button filtersButton;
-    /** Stocks in the list's visible rows, for {@link #sendWatch}. */
     private final List<String> shownSymbols = new ArrayList<>();
     private EditBox newsSearchBox;
     private Button newsSearchButton;
@@ -149,7 +130,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         super(Component.translatable("screen.stockmarket.title"), computerPos);
     }
 
-    /** The Stock Market app, opened on the Market, News or Bank tab when {@code tabName} says so. */
     public static StockScreen at(BlockPos computerPos, String tabName) {
         Tab want = "news".equals(tabName) ? Tab.NEWS : "bank".equals(tabName) ? Tab.BANK : "market".equals(tabName) ? Tab.MARKET : null;
         if (onScreen(ComputerDesktop.App.STOCKS) instanceof StockScreen open) {
@@ -161,7 +141,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         return new StockScreen(computerPos);
     }
 
-    /** Brings the Stock Market app to the front on its Market tab, for a pick in the Browse window. */
     static StockScreen market() {
         Minecraft mc = Minecraft.getInstance();
         StockScreen market = at(mc.gui.screen() instanceof ComputerScreen open ? open.computerPos : null, "market");
@@ -186,12 +165,10 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         Services.NETWORK.sendToServer(Payloads.SyncRequest.INSTANCE);
     }
 
-    /** A y position near the bottom of the ticket, as it is in the smallest window. */
     private int low(int y) {
         return top + H - MIN_H + y;
     }
 
-    /** A column of the list, as it is in the smallest window. Columns spread out when the list gets wider. */
     private int col(int x) {
         return x * LIST_W / MIN_LIST_W;
     }
@@ -219,7 +196,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
                     .bounds(left + 8 + i * 61, top + 20, 58, 16).tab().build()));
         }
 
-        // Market tab: search, what to browse (all, a sector or one of the player's filters), then quick filters.
         int lx = left + 8;
         searchBox = addRenderableWidget(new ThemedEditBox(font, lx, top + 46, 58, 14, Component.translatable("screen.stockmarket.search")));
         searchBox.setMaxLength(100);
@@ -245,8 +221,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
                     .bounds(fx, top + 46, filterWidths[i], 14).tab().build()));
             fx += filterWidths[i] + 2;
         }
-        // News tab: find a stock's headlines with the same smart search as the Market tab, or go
-        // back to the market's.
         int nx = left + 176;
         newsSearchBox = addRenderableWidget(new ThemedEditBox(font, nx, top + 46, W - 274, 14, Component.translatable("screen.stockmarket.news.search")));
         newsSearchBox.setMaxLength(100);
@@ -258,7 +232,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
                 .tooltip(Tooltip.create(Component.translatable("screen.stockmarket.news.market.tip")))
                 .bounds(left + W - 74, top + 46, 66, 14).tab().build());
 
-        // Orders tab: show every order, only limit orders, or only stops.
         OrderFilter[] orderFilters = OrderFilter.values();
         String[] orderFilterTips = {"Every open order", "Limit orders: buy or sell when the price gets to yours",
                 "Stops: sell shares you own if the price falls", "Price alerts: a message when a stock gets to your price",
@@ -274,8 +247,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
             ox += bw + 2;
         }
 
-        // The ticket: the order type (a dropdown), dollars or shares, the amount; for Limit and the
-        // stops also the price (or trail) and how long the order lasts (another dropdown).
         int tx = left + W - 8 - TICKET_W;
         kindButton = addRenderableWidget(ThemedButton.create(Component.literal(""), b -> toggleMenu(b, LimitTicket.kindOptions(false),
                         LimitTicket.kindIndex(false), this::setKind))
@@ -329,17 +300,11 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         scroll = 0;
         menu = null;
         pressedList = dragScrolling = draggingBar = false;
-        // Search results belong to the tab they were searched on, and the browse picker to the
-        // Market tab unless it's pinned; charts stay open.
         windows.all().forEach(w -> { if (w instanceof SearchWindow || (t != Tab.MARKET && w instanceof FiltersWindow)) w.close(); });
         if (t != Tab.MARKET && browse() != null && !browse().pinned) browse().close();
         updateWidgets();
     }
 
-    /**
-     * Sends the names or tickers typed in a search box (the Market tab's or the News tab's) to the
-     * server; results come back in {@link #onSearchResults}.
-     */
     private void search(EditBox box) {
         String query = box.getValue().trim();
         if (query.isEmpty()) return;
@@ -352,7 +317,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
     public void onSearchResults(Payloads.SearchResults results) {
         for (FloatingWindow w : windows.all()) if (w instanceof FiltersWindow f && f.onResults(results)) return;
         searching = false;
-        // Searched on a tab that's no longer showing: the results have nowhere to go.
         if (searchTab != tab) return;
         boolean news = tab == Tab.NEWS;
         EditBox box = news ? newsSearchBox : searchBox;
@@ -361,7 +325,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
             ClientMarketData.onFeedback(new Payloads.TradeFeedback(false, "No stocks match \"" + results.query() + "\""));
             return;
         }
-        // An exact hit (its ticker, name or nickname): open it, or its news, right away.
         if (matches.get(0).exact()) {
             if (news) showNews(matches.get(0).symbol());
             else pick(matches.get(0).symbol());
@@ -369,24 +332,20 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
             return;
         }
         windows.all().removeIf(w -> w instanceof SearchWindow);
-        // News results cover the movers, so the headlines stay in view while picking between them.
         windows.open(news ? new SearchWindow(results, this::showNews, "Click a stock for its news", left + 4, top + 62, 166)
                 : new SearchWindow(results, this::pick, left + 8, top + 62));
         box.setValue("");
     }
 
-    /** Shows a stock's headlines on the News tab, or the market's for "". */
     private void showNews(String symbol) {
         newsSymbol = symbol;
         newsScroll = 0;
         if (!symbol.isEmpty() && ClientMarketData.quote(symbol) == null) {
-            // For its name and price over the headlines.
             Services.NETWORK.sendToServer(new Payloads.LookupRequest(symbol));
         }
         updateWidgets();
     }
 
-    /** Opens a stock in the ticket, asking the server for its price if it isn't on the board yet. */
     private void pick(String symbol) {
         menu = null;
         if (!symbol.equals(selected)) {
@@ -415,7 +374,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         openGraph(new ChartWindow(selected, ticketRange, (width - w) / 2 + offset, (height - h) / 2 + offset, w, h));
     }
 
-    /** Opens a dropdown under a button, or closes it when it's already open there. */
     private void toggleMenu(Button anchor, List<DropdownMenu.Option> options, int current, java.util.function.IntConsumer onPick) {
         if (menu != null && menu.isFor(anchor)) {
             menu = null;
@@ -427,13 +385,11 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         }, font, width, height);
     }
 
-    /** Picks the ticket's order type from the dropdown. {@link #updateWidgets} fills in a starting price for it. */
     private void setKind(int index) {
         LimitTicket.pickKind(false, index);
         updateWidgets();
     }
 
-    /** Opens a stock in the ticket, set to place a stop: the "+ Add stop" links. A trailing stop it has keeps the ticket on Trail. */
     private void openStop(String symbol) {
         pick(symbol);
         List<Payloads.OrderEntry> stops = LimitTicket.stopsFor(symbol);
@@ -441,7 +397,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         updateWidgets();
     }
 
-    /** Adds the stock to the player's Favorites, or takes it off. */
     private void toggleFavorite(String symbol) {
         ClientMarketData.onFeedback(SavedLists.toggle(SavedLists.FAVORITES, symbol));
     }
@@ -450,7 +405,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         return font.split(Component.literal((favorite ? "Remove from" : "Add to") + " \u2605 Favorites. Right-click for your other filters."), 180);
     }
 
-    /** The star's right-click menu: every filter, to put the stock in or take it out, and a new one. */
     private void openStarMenu(String symbol, int x, int y) {
         List<String> names = new ArrayList<>(List.of(SavedLists.FAVORITES));
         for (SavedLists.StockList l : SavedLists.all()) if (!l.name().equals(SavedLists.FAVORITES)) names.add(l.name());
@@ -472,7 +426,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         }, font, width, height);
     }
 
-    /** The stock whose star is at this spot (in the Market list or the ticket), or null. */
     private String starAt(double mx, double my) {
         if (ticketTab() && selected != null && starX >= 0 && mx >= starX - 1 && mx < starX + 10 && my >= starY - 2 && my < starY + 9) return selected;
         ListArea area = tab == Tab.MARKET ? listArea() : null;
@@ -485,7 +438,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
     FiltersWindow openFilters() {
         windows.all().removeIf(w -> w instanceof FiltersWindow);
         setFocused(null);
-        // Over the ticket and the small charts, so the stocks and prices stay in view.
         FiltersWindow window = new FiltersWindow(font, view, () -> scroll = 0, left + W - 224, top + 62);
         windows.open(window);
         return window;
@@ -495,13 +447,11 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         if (!windows.all().removeIf(w -> w instanceof FiltersWindow)) openFilters();
     }
 
-    /** The filters window while one of its boxes has the keyboard, or null. */
     private FiltersWindow typingFilters() {
         for (FloatingWindow w : windows.all()) if (w instanceof FiltersWindow f && f.typing()) return f;
         return null;
     }
 
-    /** Trades now, places a limit order, or sets a stop, depending on the ticket's order type. */
     private void trade(Payloads.Side side, String amount) {
         if (selected == null || amount == null) return;
         if (amount.isBlank() && LimitTicket.current(false) != LimitTicket.Kind.ALERT) return;
@@ -517,7 +467,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
             return;
         }
         if (LimitTicket.isStop(kind)) {
-            // Stops always sell shares, whatever the In $ button says.
             String value = LimitTicket.stopText(limitBox.getValue());
             if (value.isEmpty()) return;
             String shares = amount.equals("all") ? "all" : MarketView.amount(amount, false);
@@ -536,14 +485,11 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         }
     }
 
-    /** Opens the picker for what the market list shows: all stocks, a sector, or one of the player's filters. */
     private void openLists() {
-        // The button toggles it, but a pinned one only comes to the front.
         if (browse() != null && !browse().pinned) browse().close();
         else openBrowse(left + 106, top + 62);
     }
 
-    /** The selected stock, the visible rows, and a sector's or list's stocks that have no price yet. */
     @Override
     protected String watched(java.util.Set<String> symbols) {
         if (selected != null) symbols.add(selected);
@@ -557,7 +503,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
             int count = Integer.parseInt(raw.trim());
             if (count > 0) Services.NETWORK.sendToServer(new Payloads.ExchangeRequest(deposit, count));
         } catch (NumberFormatException ignored) {
-            // button is disabled for non-numbers anyway
         }
     }
 
@@ -569,7 +514,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
     private void updateWidgets() {
         for (int i = 0; i < tabButtons.size(); i++) tabButtons.get(i).active = tab.ordinal() != i;
         int orderCount = LimitTicket.orders().size();
-        // "Orders (3)", or "Orders 12" so two digits still fit on the tab.
         tabButtons.get(Tab.ORDERS.ordinal()).setMessage(orderCount == 0 ? Component.translatable("screen.stockmarket.tab.orders")
                 : Component.translatable("screen.stockmarket.tab.orders").append(orderCount < 10 ? " (" + orderCount + ")" : " " + orderCount));
         boolean market = tab == Tab.MARKET;
@@ -587,7 +531,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
             filterButtons.get(i).visible = market;
             filterButtons.get(i).active = view.filter.ordinal() != i;
         }
-        // The Orders tab's filters, with how many orders each shows.
         List<Payloads.OrderEntry> allOrders = LimitTicket.orders();
         int stopCount = (int) allOrders.stream().filter(Payloads.OrderEntry::isStop).count();
         int[] counts = {allOrders.size(), allOrders.size() - stopCount, stopCount, LimitTicket.alerts().size(), LimitTicket.recurring().size()};
@@ -612,12 +555,9 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         boolean limit = kind == LimitTicket.Kind.LIMIT;
         boolean alert = kind == LimitTicket.Kind.ALERT;
         boolean repeat = kind == LimitTicket.Kind.REPEAT;
-        // Stops always sell a number of shares, and recurring buys always spend dollars.
         boolean dollars = (ClientMarketData.dollarMode || repeat) && !stop;
         boolean showTicket = ticket && selected != null;
         Payloads.QuoteEntry quote = selected == null ? null : ClientMarketData.quote(selected);
-        // Fill in a starting value once per stock and order type: the price for a limit, 5% under
-        // it for a stop, or a 10% trail.
         String fillKey = selected + "|" + kind;
         if ((limit || stop || alert) && quote != null && !fillKey.equals(limitFilledFor) && !limitBox.isFocused()) {
             limitBox.setValue(LimitTicket.startingValue(kind, quote));
@@ -642,17 +582,12 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
                 : "Your stop price: if the stock falls to it, your shares sell at the market price.")
                 : Component.translatable("screen.stockmarket.limit_price.tip").getString());
         kindButton.visible = showTicket && LimitTicket.kinds(false).size() > 1;
-        // Without limit orders or stops the amount row starts at the left edge, like before.
         modeButton.setX(kindButton.visible ? kindButton.getX() + KIND_W + 2 : kindButton.getX());
         amountBox.setX(modeButton.getX() + MODE_W + 2);
         amountBox.setWidth(left + W - 8 - amountBox.getX());
         modeButton.visible = amountBox.visible = showTicket && !alert;
         sellButton.visible = showTicket;
-        // Stops only sell, so Buy steps aside and Sell and Sell all become Set stop and Stop all.
-        // Alerts and recurring buys have one wide button.
         boolean single = alert || repeat;
-        // Trading now, a stock the player doesn't own can be sold short, and one they're short can be
-        // shorted more or bought back. Limit orders and stops are only for shares to keep.
         MarketView.Stake stake = selected == null ? null : MarketView.stake(selected);
         boolean owns = stake != null && !stake.owed();
         boolean now = kind == LimitTicket.Kind.MARKET;
@@ -666,7 +601,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         buyButton.visible = showTicket && !stop && !single;
         int tx = left + W - 8 - TICKET_W;
         int half = (TICKET_W - 2) / 2;
-        // "Cover all" needs a little more room than "Sell all".
         int third = owed ? 46 : (TICKET_W - 4) / 3;
         buyButton.setWidth(offerShort ? half : third);
         sellButton.setX(stop || single ? tx : tx + buyButton.getWidth() + 2);
@@ -683,12 +617,10 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         durationButton.visible = showTicket && (limit || stop || repeat);
         if (menu != null && !menu.anchorShown()) menu = null;
         Payloads.MarketSnapshot snap = ClientMarketData.snapshot();
-        // Limit orders and stops can be placed any time; they wait for the market to open.
         boolean canTrade = snap != null && (limit || stop || ClientMarketData.tradingAllowed()) && quote != null && !ClientMarketData.seasonOver();
         boolean hasAmount = !amountBox.getValue().isBlank();
         boolean hasLimit = stop ? LimitTicket.stopProblem(kind, limitBox.getValue(), quote) == null
                 : !limit || !LimitTicket.limitText(limitBox.getValue()).isEmpty();
-        // A stop needs shares that no other order holds yet.
         String blocked = stop ? LimitTicket.stopBlocked(selected) : null;
         boolean shortStake = stake != null && stake.owed();
         buyButton.active = canTrade && hasAmount && hasLimit && (owed ? canShort : !shortStake);
@@ -734,11 +666,9 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         }
     }
 
-    /** What selling the stock short means, how much more the account may, and what it costs. */
     private String shortTip(Button button) {
         String fee = "";
         if (ClientMarketData.rules().borrowFees()) {
-            // Looking the fee up takes the server a moment, so it's only asked for when someone wants to know.
             Payloads.KeyStats k = button.isHovered() ? ClientMarketData.stats(selected) : null;
             fee = k == null ? " Borrowing the shares costs a small fee every night."
                     : " Borrowing " + selected + " costs " + Shorts.rateText(k.borrowRate()) + " of its value a year, charged every night.";
@@ -749,14 +679,12 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
 
     private final java.util.Map<net.minecraft.client.gui.components.AbstractWidget, String> tips = new java.util.HashMap<>();
 
-    /** Sets a widget's tooltip when its text changed (this runs every tick). */
     private void tip(net.minecraft.client.gui.components.AbstractWidget button, String text) {
         if (java.util.Objects.equals(tips.get(button), text)) return;
         tips.put(button, text);
         button.setTooltip(text == null ? null : Tooltip.create(Component.literal(text)));
     }
 
-    /** ": Software, cloud, gadgets and the internet" for a sector, "" otherwise. */
     private static String scopeAbout() {
         if (view.scope != MarketView.Scope.SECTOR) return "";
         return com.surilexa.stockmarket.market.Catalog.sector(view.scopeName).map(s -> ": " + s.about()).orElse("");
@@ -769,8 +697,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
             return 0;
         }
     }
-
-    // ----------------------------------------------------------------------------------- rows
 
     private List<Payloads.QuoteEntry> marketRows() {
         return view.rows();
@@ -793,12 +719,8 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         return (top + H - 22 - listTop()) / ROW_H;
     }
 
-    // --------------------------------------------------------------------------------- render
-
     @Override
     public void extractRenderState(GuiGraphicsExtractor g, int realMouseX, int realMouseY, float partial) {
-        // Things under a floating window or an open dropdown don't react to the mouse, and nothing
-        // lights up while a list is being dragged.
         boolean covered = covered(realMouseX, realMouseY) || dragScrolling;
         int mouseX = covered ? -1000 : realMouseX;
         int mouseY = covered ? -1000 : realMouseY;
@@ -827,12 +749,10 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
             case BANK -> drawBank(g, mouseX, mouseY);
         }
 
-        // Answers from the server show in the window that's in use.
         String fb = isBehind() ? "" : ClientMarketData.feedback();
         if (!fb.isEmpty()) {
             int fy = top + H - 14;
             g.text(font, ellipsize(fb, W - 16), left + 8, fy, ClientMarketData.feedbackSuccess() ? Theme.GREEN : Theme.RED, Theme.SHADOW);
-            // Long replies (like a placed order) are cut; hover to read all of it.
             if (font.width(fb) > W - 16 && mouseX >= left + 8 && mouseX < left + W - 8 && mouseY >= fy - 2 && mouseY < fy + 10) {
                 g.setTooltipForNextFrame(font.split(Component.literal(fb), 260), mouseX, mouseY);
             }
@@ -844,10 +764,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         drawOnTop(g, realMouseX, realMouseY);
     }
 
-    /**
-     * The account button beside the window's title: which account the whole app is about, gold while
-     * it's a season's. It only shows on servers with pods.
-     */
     private void drawAccountChip(GuiGraphicsExtractor g, int mouseX, int mouseY) {
         accountChip = null;
         if (!AccountMenu.hasChoice() && (ClientMarketData.pods() == null || !ClientMarketData.pods().enabled())) return;
@@ -860,7 +776,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         g.fill(x, y, x + w, y + 10, Theme.BUTTON_EDGE);
         g.fill(x + 1, y + 1, x + w - 1, y + 9, hover ? Theme.BUTTON_HOT : Theme.BUTTON);
         g.text(font, label, x + 4, y + 1, AccountMenu.inSeason() ? Theme.GOLD : Theme.BUTTON_GLYPH, false);
-        // Below the title bar: beside the mouse, its first lines would be off the top of the screen.
         if (hover) g.setTooltipForNextFrame(font.split(Component.literal(AccountMenu.tip()), 200), mouseX, frameY + 28);
     }
 
@@ -879,7 +794,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
             status = Component.translatable("screen.stockmarket.open").getString() + (snap.live() ? " \u2022 LIVE" : "");
             color = Theme.GREEN;
         } else if (snap.extendedHours() && ClientMarketData.rules().hours() == TradingRules.Hours.EXTENDED) {
-            // Only season accounts with this setting can trade now; for the others the market is closed.
             status = Component.translatable(snap.session().startsWith("pre") ? "screen.stockmarket.pre_market" : "screen.stockmarket.after_hours")
                     .getString();
             color = Theme.GOLD;
@@ -893,7 +807,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
     private void drawPortfolio(GuiGraphicsExtractor g, int mouseX, int mouseY) {
         int x = left + 8;
         List<MarketView.Stake> rows = MarketView.stakes();
-        // How the player's stocks did: today, and since they were bought.
         MarketView.Totals totals = MarketView.totals();
         boolean overWorth = mouseX >= x && mouseX < x + 58 && mouseY >= top + 44 && mouseY < top + 66;
         stat(g, x, "Net worth", Money.usd(ClientMarketData.netWorth().setScale(2, RoundingMode.HALF_UP)), overWorth ? Theme.ACCENT : Theme.TEXT);
@@ -907,7 +820,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
             g.text(font, ChartView.arrow(totals.gainPercent()) + " " + Money.percent(totals.gainPercent()), x + col(184), top + 66, Theme.DIM, false);
         }
         if (!holdings().isEmpty()) {
-            // How many of the player's stocks have a stop-loss on every share.
             if (LimitTicket.stopsAllowed() || LimitTicket.orders().stream().anyMatch(Payloads.OrderEntry::isStop)) {
                 int owned = holdings().size();
                 int safe = (int) holdings().stream().filter(hd -> LimitTicket.fullyProtected(hd.symbol())).count();
@@ -963,7 +875,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
                 }
                 continue;
             }
-            // The Stop cell: the highest stop, or a link to add one. A click opens the ticket set to Stop.
             List<Payloads.OrderEntry> stops = LimitTicket.stopsFor(h.symbol());
             boolean overStop = overRow && mouseX >= x + col(STOP_CELL);
             if (!stops.isEmpty()) {
@@ -984,7 +895,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
                         : "Click to see it in the ticket, where you can cancel it or add another.").withColor(0xA0A8B0), 200));
                 g.setTooltipForNextFrame(tip, mouseX, mouseY);
             } else if (overRow) {
-                // Average cost moved here from its own column to make room for stops.
                 g.setTooltipForNextFrame(font, Component.literal("Avg cost " + Money.usd(h.averagePrice())
                         + "  \u2022  Your gain " + Money.signedUsd(h.gain()) + " (" + Money.percent(h.gainPercent()) + ")"), mouseX, mouseY);
             }
@@ -995,12 +905,10 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
     private void drawMarket(GuiGraphicsExtractor g, int mouseX, int mouseY) {
         int x = left + 8;
         int hy = top + 66;
-        // Click a column title to sort by it.
         g.text(font, "Stock" + view.mark(MarketView.Sort.SYMBOL), x + 8, hy, headerColor(MarketView.Sort.SYMBOL, x, x + col(56), hy, mouseX, mouseY), Theme.SHADOW);
         right(g, "Price" + view.mark(MarketView.Sort.PRICE), x + col(100), hy, headerColor(MarketView.Sort.PRICE, x + col(56), x + col(101), hy, mouseX, mouseY));
         right(g, "Today" + view.mark(MarketView.Sort.CHANGE), x + col(150), hy, headerColor(MarketView.Sort.CHANGE, x + col(101), x + col(151), hy, mouseX, mouseY));
         List<Payloads.QuoteEntry> rows = marketRows();
-        // Over the chart column: what's being browsed and how many stocks it has.
         String scopeTitle = view.scope == MarketView.Scope.ALL ? "All stocks" : view.scopeLabel();
         String count = " " + rows.size();
         String head = ellipsize(scopeTitle, LIST_W - 2 - col(160) - font.width(count)) + count;
@@ -1020,8 +928,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
             int ry = listTop() + i * ROW_H;
             shownSymbols.add(q.symbol());
             rowBackground(g, q.symbol(), x, ry, mouseX, mouseY);
-            // Owned stocks get a gold dot, or a gold shield when a stop-loss protects them. Stocks the
-            // player is short get a red one.
             MarketView.Stake stake = MarketView.stake(q.symbol());
             if (stake != null) {
                 if (LimitTicket.protectedStock(q.symbol())) drawShield(g, x + 1, ry + 3, Theme.GOLD);
@@ -1035,8 +941,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
                 g.setTooltipForNextFrame(font, Component.literal(q.name()), mouseX, mouseY);
             }
             spark(g, ChartView.withLive(ClientMarketData.history(q.symbol()), q), x + col(160), ry + 1, LIST_W - 14 - col(160), ROW_H - 2, pct >= 0 ? Theme.GREEN : Theme.RED, false);
-            // Every row has a star to click, like the one beside the ticket's symbol: gold for
-            // Favorites, hollow for the rest.
             boolean favorite = SavedLists.isFavorite(q.symbol());
             boolean overRow = mouseX >= x && mouseX < x + LIST_W && mouseY >= ry && mouseY < ry + ROW_H;
             boolean overStar = overRow && mouseX >= x + LIST_W - STAR_W;
@@ -1048,9 +952,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         drawScrollbar(g, listArea(), scroll, mouseX, mouseY);
     }
 
-    // ----------------------------------------------------------------------------------- orders
-
-    /** The orders the Orders tab lists: all of them, only limit orders, or only stops. */
     private static List<Payloads.OrderEntry> shownOrders() {
         List<Payloads.OrderEntry> out = new ArrayList<>();
         for (Payloads.OrderEntry o : LimitTicket.orders()) {
@@ -1058,16 +959,12 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
                 case ALL -> true;
                 case LIMITS -> !o.isStop();
                 case STOPS -> o.isStop();
-                case ALERTS, REPEAT -> false; // those have lists of their own
+                case ALERTS, REPEAT -> false;
             }) out.add(o);
         }
         return out;
     }
 
-    /**
-     * The player's open orders: type, stock, amount, price, how far the price has to move to reach
-     * it, and time left, with an X to cancel. Filters above show all of them, limits or stops.
-     */
     private void drawOrders(GuiGraphicsExtractor g, int mouseX, int mouseY) {
         int x = left + 8;
         BigDecimal held = LimitTicket.heldCash();
@@ -1119,8 +1016,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
             Payloads.QuoteEntry q = ClientMarketData.quote(o.symbol());
             boolean overCancel = mouseX >= x + LIST_W - 12 && mouseX < x + LIST_W && mouseY >= ry && mouseY < ry + ROW_H;
             int typeColor = o.isStop() ? Theme.GOLD : o.buy() ? Theme.GREEN : Theme.RED;
-            // Tight columns: the type says buy or sell, so prices go without \u2264 and \u2265, and
-            // amounts without "sh" (dollar amounts have a $). The tooltip spells it all out.
             g.text(font, LimitTicket.typeLabel(o), x + 2, ry + 2, typeColor, Theme.SHADOW);
             g.text(font, o.symbol(), x + col(31), ry + 2, Theme.ACCENT, Theme.SHADOW);
             right(g, o.amount().startsWith("$") ? LimitTicket.amount(o) : Money.shares(new BigDecimal(o.amount())), x + col(108), ry + 2, Theme.TEXT);
@@ -1155,7 +1050,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         g.fill(x, hy + 9, x + LIST_W, hy + 10, Theme.BORDER);
     }
 
-    /** One row of the alerts or recurring buys, with an X to cancel it. */
     private void listRow(GuiGraphicsExtractor g, int x, int ry, int id, String symbol, String second, String third, String fourth,
                          String what, String tip, int mouseX, int mouseY) {
         rowBackground(g, symbol, x, ry, mouseX, mouseY);
@@ -1186,7 +1080,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
             String when = move ? "moves " + new BigDecimal(a.percent()).stripTrailingZeros().toPlainString() + "% in a day"
                     : (a.above() ? "rises to " : "falls to ") + Money.usd(new BigDecimal(a.price()));
             double away = LimitTicket.alertAway(a, q);
-            // For a move: how far it has moved today.
             String fourth = move ? (q == null ? "" : Money.percent(q.changePercent())) : Double.isNaN(away) ? "" : String.format(Locale.US, "%+.1f%%", away);
             listRow(g, x, listTop() + i * ROW_H, a.id(), a.symbol(), when, q == null ? "" : Money.usd(q.price()), fourth, "alert",
                     "You get one message when " + a.symbol() + " " + when + ", in chat or when you next join." + (move ? " Away shows today's move." : ""),
@@ -1234,7 +1127,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         starX = -1;
         worthX = -1;
         if (selected == null && tab == Tab.PORTFOLIO) {
-            // With no stock picked, the space shows how the player is doing.
             g.text(font, "Your net worth", x, y, Theme.TEXT, Theme.SHADOW);
             worthX = x;
             worthY = y + 13;
@@ -1248,7 +1140,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         }
         Payloads.QuoteEntry q = ClientMarketData.quote(selected);
         g.text(font, selected, x, y, Theme.ACCENT, Theme.SHADOW);
-        // The star adds the stock to the player's Favorites list.
         starX = x + font.width(selected) + 3;
         starY = y;
         boolean favorite = SavedLists.isFavorite(selected);
@@ -1266,7 +1157,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
             g.text(font, font.plainSubstrByWidth(q.name(), TICKET_W), x, y + 10, Theme.LABEL, Theme.SHADOW);
         }
 
-        // Change over the chart's range, with an arrow, so up and down read at a glance.
         ChartView.Series series = ChartView.series(selected, ticketRange);
         double change;
         double pct;
@@ -1300,7 +1190,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
             g.text(font, msg, chartX + 4, chartY + 14, Theme.DIM, Theme.SHADOW);
         }
 
-        // Today's numbers, or the company's: a link over the chart switches between them.
         int sy = chartY + chartH + 3;
         int half = TICKET_W / 2;
         String link = keyStats ? "Today's prices" : "Key stats";
@@ -1310,7 +1199,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
             g.text(font, link, linkX, y + 21, overLink ? Theme.TEXT : Theme.ACCENT, false);
             hits.add(new Hit(linkX - 2, y + 19, x + TICKET_W, y + 31, () -> keyStats = !keyStats));
         }
-        // Clicking the numbers switches too, for when there's no room for the link.
         boolean overStats = mouseX >= x && mouseX < x + TICKET_W && mouseY >= sy - 1 && mouseY < sy + 19;
         hits.add(new Hit(x, sy - 1, x + TICKET_W, sy + 19, () -> keyStats = !keyStats));
         if (keyStats) {
@@ -1338,7 +1226,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
             String valueText = (owns ? "Value " : "Owe ") + Money.usd(stake.value());
             String gainText = Money.signedUsd(stake.gain());
             String withPercent = gainText + " (" + (gainPct.signum() >= 0 ? "+" : "") + gainPct.toPlainString() + "%)";
-            // Big amounts don't fit beside each other: first the percent goes, then the cents.
             if (font.width(valueText) + font.width(withPercent) + 4 <= TICKET_W) {
                 gainText = withPercent;
             } else if (font.width(valueText) + font.width(gainText) + 4 > TICKET_W) {
@@ -1351,7 +1238,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
             else drawBorrowing(g, x, oy + 20, mouseX, mouseY);
         } else {
             g.text(font, Component.translatable("screen.stockmarket.not_owned"), x, oy, Theme.LABEL, Theme.SHADOW);
-            // Cash held for limit buys can't be spent, so show what's free.
             boolean held = LimitTicket.heldCash().signum() > 0;
             g.text(font, (held ? "Free cash " : "Cash ") + Money.usd(LimitTicket.freeCash()), x, oy + 10, Theme.LABEL, Theme.SHADOW);
             if (ClientMarketData.rules().allowsShorts()) {
@@ -1380,7 +1266,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
                     : "Skipped if you're short on cash";
             g.text(font, font.plainSubstrByWidth(note, TICKET_W), x, low(226), estimate.isEmpty() && count > 0 ? Theme.GOLD : Theme.DIM, Theme.SHADOW);
         } else if (LimitTicket.isStop(kind)) {
-            // Row B holds the stop price (or trail) and how long the stop lasts; what it would do goes under the buttons.
             g.text(font, kind == LimitTicket.Kind.TRAILING ? "Trail %" : "Stop at", x, low(194), Theme.LABEL, Theme.SHADOW);
             String problem = !owns ? "You don't own any " + selected : LimitTicket.stopProblem(kind, limitBox.getValue(), q);
             String note = problem != null ? problem : LimitTicket.stopEstimate(kind, limitBox.getValue(), q);
@@ -1394,7 +1279,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
                 g.setTooltipForNextFrame(font.split(Component.literal(tip + " Stops work while you're offline."), 220), mouseX, mouseY);
             }
         } else if (LimitTicket.active()) {
-            // Row B holds the price per share and how long the order lasts; the estimate goes under the buttons.
             g.text(font, "$/share", x, low(194), Theme.LABEL, Theme.SHADOW);
             String estimate = LimitTicket.estimate(amountBox.getValue(), ClientMarketData.dollarMode, limitBox.getValue());
             if (!estimate.isEmpty()) {
@@ -1432,7 +1316,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         }
     }
 
-    /** The line under a short: its borrow fee, or a warning when the account is close to an automatic buyback. */
     private void drawBorrowing(GuiGraphicsExtractor g, int x, int y, int mouseX, int mouseY) {
         Payloads.ShortEntry s = ClientMarketData.shortOf(selected);
         if (s == null) return;
@@ -1452,10 +1335,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
                 + (safety > 999 ? "over 999" : String.format(Locale.US, "%.0f", Math.max(0, safety))) + "% now."), 220), mouseX, mouseY);
     }
 
-    /**
-     * The ticket's protection line under what the player owns: their highest stop with an X to
-     * cancel it, or a link to add one.
-     */
     private void drawProtection(GuiGraphicsExtractor g, int x, int y, Payloads.QuoteEntry q, int mouseX, int mouseY) {
         if (!LimitTicket.stopsAllowed() && LimitTicket.stopsFor(selected).isEmpty()) return;
         List<Payloads.OrderEntry> stops = LimitTicket.stopsFor(selected);
@@ -1477,7 +1356,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
             return;
         }
         Payloads.OrderEntry first = stops.get(0);
-        // One stop: its price and how far under the price it is. More: the highest, which sells first.
         String line = stops.size() == 1 ? LimitTicket.stopLine(first, q)
                 : "Stops " + Money.usd(LimitTicket.stopPrice(first)) + " +" + (stops.size() - 1) + " more";
         boolean overX = mouseX >= x + TICKET_W - 10 && mouseX < x + TICKET_W && mouseY >= y - 1 && mouseY < y + 9;
@@ -1499,7 +1377,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         }
     }
 
-    /** A small shield, 5 pixels wide: a stock with a stop-loss. */
     static void drawShield(GuiGraphicsExtractor g, int x, int y, int color) {
         g.fill(x, y, x + 5, y + 4, color);
         g.fill(x + 1, y + 4, x + 4, y + 5, color);
@@ -1515,13 +1392,10 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         g.text(font, value, x + 26, y, Theme.LABEL, false);
     }
 
-    /** "164-260", whole dollars unless the stock is cheap, to fit half the ticket. */
     private static String yearRange(Payloads.KeyStats k) {
         String format = k.yearHigh() < 10 ? "%.2f-%.2f" : "%.0f-%.0f";
         return String.format(Locale.US, format, k.yearLow(), k.yearHigh());
     }
-
-    // ------------------------------------------------------------------------------------- news
 
     private static final int MOVER_H = 11;
     private static final int NEWS_H = 22;
@@ -1542,7 +1416,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         Payloads.NewsData market = ClientMarketData.news("");
         Payloads.NewsData data = newsSymbol.isEmpty() ? market : ClientMarketData.news(newsSymbol);
 
-        // Left: today's biggest movers.
         moverRows.clear();
         g.text(font, "Top movers today", x, top + 48, Theme.TEXT, Theme.SHADOW);
         int y = top + 60;
@@ -1555,7 +1428,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         }
         g.fill(left + 170, top + 44, left + 171, top + H - 20, Theme.BORDER);
 
-        // Right: whose headlines these are, then the headlines.
         int nx = left + 176;
         int nw = W - 8 - (nx - left);
         drawNewsTitle(g, market, nx, top + 64, nw);
@@ -1590,10 +1462,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         drawScrollbar(g, listArea(), newsScroll, mouseX, mouseY);
     }
 
-    /**
-     * The line over the headlines: "Market headlines", or the stock's ticker, name and move today,
-     * with the name taken from its price or from today's movers.
-     */
     private void drawNewsTitle(GuiGraphicsExtractor g, Payloads.NewsData market, int x, int y, int w) {
         if (newsSymbol.isEmpty()) {
             g.text(font, "Market headlines", x, y, Theme.TEXT, Theme.SHADOW);
@@ -1624,7 +1492,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         }
         for (Payloads.Mover m : movers) {
             boolean hover = mouseX >= x && mouseX < x + w && mouseY >= y - 1 && mouseY < y + MOVER_H - 1;
-            // The stock whose headlines are showing stays lit.
             if (m.symbol().equals(newsSymbol)) {
                 g.fill(x - 2, y - 1, x + w + 2, y + MOVER_H - 1, Theme.SELECTED);
             } else if (hover) {
@@ -1645,10 +1512,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         return y;
     }
 
-    /**
-     * A click on one of today's movers shows that stock's headlines; a right-click opens the stock
-     * on the Market tab.
-     */
     private boolean moverClicked(double mx, double my, int button) {
         int x = left + 8;
         if (mx >= x && mx < x + 156) {
@@ -1671,14 +1534,12 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         return false;
     }
 
-    /** Opens a headline's story in the browser, after Minecraft's usual "open this link?" check. */
     private void openHeadline(Payloads.NewsItem item) {
         String url = item.url();
         if (!url.startsWith("https://")) return;
         try {
             net.minecraft.client.gui.screens.ConfirmLinkScreen.confirmLinkNow(this, java.net.URI.create(url));
         } catch (IllegalArgumentException ignored) {
-            // bad link from the feed
         }
     }
 
@@ -1748,7 +1609,7 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
             Instant when = Instant.ofEpochMilli(a.time());
             g.text(font, shortWhen(when), hx, ry, Theme.LABEL, Theme.SHADOW);
             g.text(font, font.plainSubstrByWidth(a.action(), 46), hx + 48, ry, Theme.TEXT, Theme.SHADOW);
-            String amountText = amount.signum() == 0 ? "" : Money.signedUsd(amount); // a split moves no money
+            String amountText = amount.signum() == 0 ? "" : Money.signedUsd(amount);
             int detailW = hw - 98 - font.width(amountText) - 4;
             g.text(font, ellipsize(a.detail(), detailW), hx + 98, ry, Theme.TEXT, Theme.SHADOW);
             right(g, amountText, hx + hw, ry, amount.signum() >= 0 ? Theme.GREEN : Theme.RED);
@@ -1760,7 +1621,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         drawScrollbar(g, listArea(), scroll, -1000, -1000);
     }
 
-    /** The time for today's entries, otherwise the date. The row's tooltip has both. */
     private static String shortWhen(Instant when) {
         ZoneId zone = ZoneId.systemDefault();
         boolean today = when.atZone(zone).toLocalDate().equals(java.time.LocalDate.now(zone));
@@ -1770,8 +1630,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
     private int bankRows() {
         return (top + H - 22 - (top + 76)) / ROW_H;
     }
-
-    // -------------------------------------------------------------------------------- helpers
 
     private void stat(GuiGraphicsExtractor g, int x, String label, String value, int color) {
         g.text(font, label, x, top + 46, Theme.LABEL, Theme.SHADOW);
@@ -1795,7 +1653,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         }
     }
 
-    /** Draws a line chart of {@code points} in the box. With {@code baseline}, the first point (previous close) is drawn as a dashed line. */
     private static void spark(GuiGraphicsExtractor g, float[] points, int x, int y, int w, int h, int color, boolean baseline) {
         if (points.length < 2) return;
         float min = Float.MAX_VALUE;
@@ -1826,17 +1683,9 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         }
     }
 
-    // ---------------------------------------------------------------------------------- input
-
-    /** Width of the star column at the right end of each market row. */
     private static final int STAR_W = 12;
-    /** Where the Portfolio list's Stop cell starts, from the list's left edge. */
     private static final int STOP_CELL = 190;
 
-    /**
-     * One list on screen: {@code rows} visible rows of {@code unit} pixels each, out of {@code total}.
-     * The list scrolls by whole rows.
-     */
     private record ListArea(int x, int y, int w, int rows, int unit, int total) {
         boolean contains(double mx, double my) {
             return mx >= x && mx < x + w && my >= y && my < y + rows * unit;
@@ -1862,12 +1711,10 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
             return y + (trackH() - thumbH()) * Math.max(0, Math.min(scroll, maxScroll())) / Math.max(1, maxScroll());
         }
 
-        /** Where the scroll bar can be grabbed: a little wider than the bar, so it's easy to hit. */
         boolean overBar(double mx, double my) {
             return scrollable() && mx >= x + w - 1 && mx < x + w + 6 && my >= y && my < y + trackH();
         }
 
-        /** The scroll position that puts the top of the thumb at {@code thumbTop}. */
         int scrollForThumb(double thumbTop) {
             int range = trackH() - thumbH();
             if (range <= 0) return 0;
@@ -1875,7 +1722,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         }
     }
 
-    /** The list on the current tab, or null when it has none. */
     private ListArea listArea() {
         int x = left + 8;
         return switch (tab) {
@@ -1898,7 +1744,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         else scroll = v;
     }
 
-    /** A thin bar beside a list that can be dragged, or clicked to jump. Lights up under the mouse. */
     private void drawScrollbar(GuiGraphicsExtractor g, ListArea area, int scroll, int mouseX, int mouseY) {
         if (area == null || !area.scrollable()) return;
         int bx = area.x() + area.w() + 1;
@@ -1908,7 +1753,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         g.fill(bx, ty, bx + 2, ty + area.thumbH(), hot ? Theme.THUMB_HOT : Theme.THUMB);
     }
 
-    /** What a click on this spot of the current list does (pick a stock, cancel an order, open a story), or null. */
     private Runnable listClickAction(ListArea area, double mx, double my) {
         int index = listScroll() + (int) ((my - area.y()) / area.unit());
         int x = left + 8;
@@ -2014,8 +1858,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
             }
         }
         if (tab == Tab.NEWS && moverClicked(mx, my, event.button())) return true;
-        // Lists: grab the scroll bar, or press a row. The row is clicked when the button comes up,
-        // unless the mouse moved enough to drag the list instead.
         ListArea area = listArea();
         if (area != null && event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             if (area.overBar(mx, my)) {
@@ -2079,7 +1921,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
                 int range = area.trackH() - area.thumbH();
                 if (range > 0) setListScroll(area, pressScroll + (int) Math.round((event.y() - pressY) * area.maxScroll() / range));
             } else {
-                // Like a phone: the rows follow the mouse.
                 if (!dragScrolling && Math.abs(event.y() - pressY) >= DRAG_START) dragScrolling = true;
                 if (dragScrolling) setListScroll(area, pressScroll - (int) Math.round((event.y() - pressY) / area.unit()));
             }
@@ -2105,7 +1946,6 @@ public class StockScreen extends ComputerScreen implements ClientMarketData.Sear
         return super.mouseReleased(event);
     }
 
-    /** Cuts text to fit a width, ending in "..." when something was cut. */
     private String ellipsize(String text, int width) {
         if (font.width(text) <= width) return text;
         return font.plainSubstrByWidth(text, width - font.width("...")).stripTrailing() + "...";

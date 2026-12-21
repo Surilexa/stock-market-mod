@@ -21,22 +21,13 @@ import java.util.concurrent.Executor;
  * year's high and low. Numbers no source has are 0 and show as a dash.
  */
 public final class StatsService {
-    /**
-     * @param marketCap     dollars
-     * @param pe            price divided by the last 12 months' earnings per share; 0 for a company that lost money
-     * @param volume        shares traded in the latest session, about 15 minutes behind
-     * @param averageVolume shares traded on a usual day
-     * @param dividendYield yearly dividends as a percent of the price
-     */
     public record Stats(String symbol, double marketCap, double pe, double yearHigh, double yearLow, double volume,
                         double averageVolume, double dividendYield) {}
 
-    /** What Finnhub knows about the company. */
     record Company(double marketCap, double pe, double yearHigh, double yearLow, double averageVolume, double dividendYield) {
         static final Company NONE = new Company(0, 0, 0, 0, 0, 0);
     }
 
-    /** What a year of daily bars says. */
     record Year(double high, double low, double volume, double averageVolume) {
         static final Year NONE = new Year(0, 0, 0, 0);
     }
@@ -50,7 +41,6 @@ public final class StatsService {
     private static final long COMPANY_TTL = 12 * 3_600_000L;
     private static final long YEAR_TTL = 5 * 60_000L;
     private static final long FAILED_TTL = 2 * 60_000L;
-    /** Days that count toward the average volume when it comes from the bars. */
     private static final int AVERAGE_DAYS = 30;
 
     private final FinnhubProvider finnhub;
@@ -73,20 +63,17 @@ public final class StatsService {
         if (company != null && company.fresh(now) && year != null && year.fresh(now)) {
             return CompletableFuture.completedFuture(merge(symbol, company.value(), year.value()));
         }
-        // One fetch at a time per stock, however many players are looking at it.
         CompletableFuture<Stats> future = inFlight.computeIfAbsent(symbol,
                 s -> CompletableFuture.supplyAsync(() -> merge(s, company(s), year(s)), executor));
         future.whenComplete((stats, error) -> inFlight.remove(symbol, future));
         return future;
     }
 
-    /** A company's size in dollars if it was looked up before, otherwise 0. */
     double marketCap(String symbol) {
         Cached<Company> company = companies.get(symbol);
         return company == null ? 0 : company.value().marketCap();
     }
 
-    /** Looks up the company's numbers in the background, unless they're recent. */
     CompletableFuture<Void> loadCompany(String symbol) {
         Cached<Company> company = companies.get(symbol);
         if (company != null && company.fresh(System.currentTimeMillis()) || !finnhub.isConfigured()) {
@@ -137,7 +124,6 @@ public final class StatsService {
         return y;
     }
 
-    /** Reads Finnhub's "basic financials". Market cap and volume come in millions. */
     static Company parseCompany(JsonObject root) {
         JsonElement e = root.get("metric");
         if (e == null || !e.isJsonObject()) return Company.NONE;
@@ -148,7 +134,6 @@ public final class StatsService {
                 first(m, "dividendYieldIndicatedAnnual", "currentDividendYieldTTM"));
     }
 
-    /** The first of these fields that has a number above zero, or 0. */
     private static double first(JsonObject o, String... fields) {
         for (String f : fields) {
             JsonElement e = o.get(f);
@@ -157,7 +142,6 @@ public final class StatsService {
                 double v = e.getAsDouble();
                 if (v > 0 && !Double.isInfinite(v)) return v;
             } catch (NumberFormatException ignored) {
-                // not a number; try the next field
             }
         }
         return 0;
@@ -171,7 +155,6 @@ public final class StatsService {
             high = Math.max(high, b.high());
             if (b.low() > 0) low = Math.min(low, b.low());
         }
-        // The last bar is the session in progress, so it isn't part of a usual day's volume.
         int end = bars.size() - 1;
         int from = Math.max(0, end - AVERAGE_DAYS);
         double total = 0;

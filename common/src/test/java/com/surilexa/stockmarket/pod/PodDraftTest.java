@@ -32,7 +32,6 @@ class PodDraftTest {
         assertTrue(at.getDayOfWeek() != DayOfWeek.SATURDAY && at.getDayOfWeek() != DayOfWeek.SUNDAY, at.toString());
     }
 
-    /** The form can be sent as it opens, whatever time it is. */
     @Test
     void aNewPodIsReadyToGo() {
         for (int h = 0; h < 24 * 14; h++) {

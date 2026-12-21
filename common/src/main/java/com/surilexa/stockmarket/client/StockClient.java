@@ -17,7 +17,6 @@ public final class StockClient {
 
     private StockClient() {}
 
-    /** Called at the end of every client tick. */
     public static void tick(Minecraft mc) {
         while (OPEN_PHONE.consumeClick()) {
             if (mc.player == null || mc.gui.screen() != null) continue;
@@ -29,12 +28,10 @@ public final class StockClient {
         }
     }
 
-    /** The server asked us to open a market screen. */
     public static void onOpenScreen(Payloads.OpenScreen payload) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null) return;
         if (payload.kind() == Payloads.OpenScreen.COMPUTER) {
-            // The Computer starts on its desktop, with the windows that were pinned.
             ComputerScreen.start(mc, payload.pos().orElse(null));
         } else {
             mc.gui.setScreen(new PhoneScreen());

@@ -12,14 +12,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Map;
 
-/**
- * Shared HTTP client for market data requests.
- *
- * <p><b>Virtual money only.</b> This mod never places real orders or moves real money. Every
- * request goes through {@link #getJson}, which only sends GET requests and only to the read-only
- * market data endpoints listed in {@link #isReadOnlyMarketData}. Anything else is refused before
- * it leaves the server.
- */
+/** Shared HTTP client for market data requests. */
 public final class Http {
     public static final HttpClient CLIENT = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
@@ -83,7 +76,6 @@ public final class Http {
             case "data.alpaca.markets" -> path.equals("/v2/stocks/snapshots") || path.equals("/v2/stocks/bars")
                     || path.equals("/v1/corporate-actions") || path.equals("/v1beta1/news")
                     || path.equals("/v1beta1/screener/stocks/movers");
-            // The asset list is public reference data (names and tickers); orders, positions and account stay refused.
             case "paper-api.alpaca.markets" -> path.equals("/v2/clock") || path.equals("/v2/assets");
             default -> false;
         };

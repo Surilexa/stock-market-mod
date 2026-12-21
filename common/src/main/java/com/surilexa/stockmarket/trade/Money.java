@@ -23,10 +23,6 @@ public final class Money {
         return (amount.signum() < 0 ? "-$" : "$") + s;
     }
 
-    /**
-     * Reads a number someone typed, like "180", "$1,250.50" or ".5", or returns null when it isn't
-     * one. Exponents aren't numbers here: rounding "1e-50000000" takes the server 20 seconds.
-     */
     public static BigDecimal parse(String typed) {
         String s = typed == null ? "" : typed.strip().replace("$", "").replace(",", "");
         return s.matches("[+-]?(\\d{1,18}(\\.\\d{0,18})?|\\.\\d{1,18})") ? new BigDecimal(s) : null;
@@ -36,7 +32,6 @@ public final class Money {
         return usd(BigDecimal.valueOf(amount));
     }
 
-    /** "+$1.23" or "-$1.23". */
     public static String signedUsd(BigDecimal amount) {
         return (amount.signum() >= 0 ? "+" : "") + usd(amount);
     }
@@ -46,11 +41,10 @@ public final class Money {
     }
 
     public static String percent(double pct) {
-        double rounded = Math.round(pct * 100.0) / 100.0 + 0.0; // + 0.0 turns -0.0 into 0.0, so no "-0.00%"
+        double rounded = Math.round(pct * 100.0) / 100.0 + 0.0;
         return String.format(Locale.US, "%+.2f%%", rounded);
     }
 
-    /** "2.80T", "45.5M", "980": a big number in four characters or so. "-" for zero. */
     public static String compact(double v) {
         if (v <= 0) return "-";
         String[] units = {"", "K", "M", "B", "T"};

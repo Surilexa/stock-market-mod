@@ -14,12 +14,7 @@ import java.util.function.BooleanSupplier;
  * and a flat button in Dark and Light. Made like Minecraft's buttons, with {@link #create}.
  */
 public class ThemedButton extends Button {
-    /**
-     * For tabs and filters, where the turned-off button is the one in use: it's drawn picked
-     * (filled with the accent color) instead of grayed out.
-     */
     private final boolean tab;
-    /** When set, says whether the button is the one in use (for switches that can also be turned off). */
     private final BooleanSupplier picked;
 
     protected ThemedButton(int x, int y, int w, int h, Component message, OnPress onPress, boolean tab, BooleanSupplier picked) {
@@ -32,11 +27,6 @@ public class ThemedButton extends Button {
         return new Builder(message, onPress);
     }
 
-    /**
-     * Keyboard focus lights a button up too, but not the focus a mouse click leaves behind: a tab
-     * clicked earlier would otherwise stay lit after another way back to it (like a right-click on
-     * a News mover). Minecraft's own button, used in the Windows XP style, asks this.
-     */
     @Override
     public boolean isHoveredOrFocused() {
         return isHovered() || isFocused() && Minecraft.getInstance().getLastInputType().isKeyboard();
@@ -67,7 +57,6 @@ public class ThemedButton extends Button {
         g.text(font, label, x + (w - font.width(label) + 1) / 2, y + (h - 7) / 2, color, false);
     }
 
-    /** Like {@link Button.Builder}, for themed buttons. */
     public static final class Builder {
         private final Component message;
         private final OnPress onPress;
@@ -97,13 +86,11 @@ public class ThemedButton extends Button {
             return this;
         }
 
-        /** Draw the button as picked while it's turned off (see {@link ThemedButton#tab}). */
         public Builder tab() {
             this.tab = true;
             return this;
         }
 
-        /** Draw the button as picked while {@code picked} says so. */
         public Builder picked(BooleanSupplier picked) {
             this.picked = picked;
             return this;

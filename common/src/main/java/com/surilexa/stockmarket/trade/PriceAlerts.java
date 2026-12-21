@@ -18,18 +18,12 @@ public final class PriceAlerts {
 
     private PriceAlerts() {}
 
-    /** A new (or refused) alert. */
     public record Added(TradeResult result, Account.PriceAlert alert) {
         static Added fail(String message) {
             return new Added(TradeResult.fail(message), null);
         }
     }
 
-    /**
-     * Adds an alert from what the player typed: a price ("200", "$200") or a move ("5%").
-     *
-     * @param price the stock's price now, which decides whether a price alert waits for a rise or a fall
-     */
     public static Added add(Account account, String symbol, String typed, BigDecimal price, long now, StockConfig config) {
         if (!config.allowPriceAlerts) return Added.fail("Price alerts are turned off on this server");
         if (account.alerts.size() >= config.maxPriceAlerts) {
@@ -67,11 +61,9 @@ public final class PriceAlerts {
         return new Added(TradeResult.ok("Alert #" + alert.id + ": you'll be told when " + describe(alert)), alert);
     }
 
-    /** True when the alert should go off at this quote. */
     public static boolean fires(Account.PriceAlert alert, Quote quote, boolean marketOpen) {
         if (quote == null || quote.price() <= 0) return false;
         if (alert.percent != null) {
-            // Before today's first trade the quote still shows yesterday's move, so wait for one from today.
             return marketOpen && quote.previousClose() > 0
                     && MarketHours.dateOf(quote.timestamp()).equals(MarketHours.dateOf(quote.fetchedAt()))
                     && Math.abs(quote.changePercent()) >= alert.percent.doubleValue();
@@ -80,13 +72,11 @@ public final class PriceAlerts {
         return alert.above ? c >= 0 : c <= 0;
     }
 
-    /** "NVDA rises to $200.00", "NVDA falls to $150.00", "NVDA moves 5% in a day". */
     public static String describe(Account.PriceAlert a) {
         if (a.percent != null) return a.symbol + " moves " + StopOrders.percent(a.percent) + " in a day";
         return a.symbol + (a.above ? " rises to " : " falls to ") + Money.usd(a.price);
     }
 
-    /** "Price alert: NVDA rose to $200.15 (your alert was $200.00)." */
     public static String firedMessage(Account.PriceAlert a, Quote q) {
         if (a.percent != null) {
             return "Price alert: " + a.symbol + " is " + (q.change() >= 0 ? "up " : "down ")

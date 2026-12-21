@@ -20,19 +20,10 @@ import java.util.Map;
 /**
  * Selling short: selling borrowed shares, hoping to buy them back cheaper. Pure math with no
  * Minecraft or network access, so it can be unit tested.
- *
- * <p>The money from the sale is set aside until the player covers (buys the shares back), so cash
- * never goes up from opening a short. A price that rises can cost more than the account has, so
- * there are three safeguards: a limit on how much an account can be short when it opens one, a
- * warning once net worth is under {@link #WARN_PERCENT} percent of the shorts, and an automatic
- * buyback under {@link #CALL_PERCENT} percent. A balance never goes under $0.
  */
 public final class Shorts {
-    /** The player is warned once their net worth is under this percent of what they're short. */
     public static final int WARN_PERCENT = 40;
-    /** Shares are bought back automatically once net worth is under this percent of what they're short. */
     public static final int CALL_PERCENT = 30;
-    /** An automatic buyback stops once net worth is this percent of what's still short. */
     public static final int SAFE_PERCENT = 50;
     private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
     /** Brokers count 360 days in a year for borrow fees. */
@@ -40,20 +31,12 @@ public final class Shorts {
 
     private Shorts() {}
 
-    // ------------------------------------------------------------------------------ open and cover
-
-    /** Dollars of stock the account can still sell short: its limit, less what it's short now. */
     public static BigDecimal room(Account account, Map<String, Quote> quotes, TradingRules rules) {
         Valuation v = Valuation.of(account, quotes);
         return v.netWorth().multiply(BigDecimal.valueOf(rules.shortPercent())).divide(HUNDRED, 2, RoundingMode.DOWN)
                 .subtract(v.shortValue()).setScale(2, RoundingMode.DOWN).max(BigDecimal.ZERO);
     }
 
-    /**
-     * Sells borrowed shares at {@code price}, opening a short or adding to one.
-     *
-     * @param rate the yearly borrow fee in percent, noted on the position; 0 for none
-     */
     public static Ledger.Fill open(Account account, String symbol, TradeAmount amount, BigDecimal price, Map<String, Quote> quotes,
                                    TradingRules rules, double rate, long now, StockConfig config) {
         if (!rules.allowsShorts()) return Ledger.Fill.fail("Selling short is turned off here");
@@ -91,7 +74,6 @@ public final class Shorts {
                 + symbol + (rate > 0 ? ". Borrowing costs " + rateText(rate) + " a year" : "")), shares, proceeds);
     }
 
-    /** Buys back borrowed shares at {@code price} with the money set aside from selling them, plus cash. */
     public static Ledger.Fill cover(Account account, String symbol, TradeAmount amount, BigDecimal price, long now, StockConfig config) {
         Account.ShortPosition s = account.shorts.get(symbol);
         if (s == null) return Ledger.Fill.fail("You aren't short any " + symbol);
@@ -123,13 +105,11 @@ public final class Shorts {
         return Money.cash(shares.multiply(price), RoundingMode.CEILING).add(config.commissionPerTrade);
     }
 
-    /** The part of the money set aside that belongs to {@code shares} of a short. */
     private static BigDecimal released(Account.ShortPosition s, BigDecimal shares) {
         return s.shares.compareTo(shares) == 0 ? s.proceeds
                 : Money.cash(s.proceeds.multiply(shares).divide(s.shares, 10, RoundingMode.HALF_UP), RoundingMode.HALF_UP);
     }
 
-    /** Takes the shares off the short. {@code paid} is the cost, or all there was if the account couldn't pay it. */
     private static Ledger.Fill settle(Account account, String symbol, Account.ShortPosition s, BigDecimal shares, BigDecimal price,
                                       BigDecimal total, BigDecimal released, BigDecimal paid, long now, StockConfig config) {
         CorporateActions.mark(account, symbol, now);
@@ -144,19 +124,10 @@ public final class Shorts {
                 + Money.usd(account.cash)), shares, total);
     }
 
-    // -------------------------------------------------------------------------------- borrow fees
-
-    /** Dollars a night to borrow {@code value} of stock at a yearly {@code rate} in percent. */
     public static BigDecimal nightly(BigDecimal value, double rate) {
         return value.multiply(BigDecimal.valueOf(rate)).divide(FEE_YEAR, 6, RoundingMode.HALF_UP);
     }
 
-    /**
-     * Charges one short's borrow fee for every night since the last time, weekends included. Fees
-     * under a cent add up until they're worth one.
-     *
-     * @return dollars charged, or 0
-     */
     public static BigDecimal chargeFees(Account account, String symbol, BigDecimal price, long now) {
         Account.ShortPosition s = account.shorts.get(symbol);
         if (s == null) return BigDecimal.ZERO;
@@ -174,21 +145,16 @@ public final class Shorts {
         BigDecimal fromCash = fee.min(account.cash);
         account.cash = account.cash.subtract(fromCash);
         account.realizedProfit = account.realizedProfit.subtract(fromCash);
-        // With no cash left the rest comes out of the money set aside, which makes the short worth less.
         s.proceeds = s.proceeds.subtract(fee.subtract(fromCash)).max(BigDecimal.ZERO);
         s.fees = s.fees.add(fee);
         account.borrowFees = account.borrowFees.add(fee);
         return fee;
     }
 
-    /** "0.3%", "25%". */
     public static String rateText(double rate) {
         return BigDecimal.valueOf(rate).setScale(2, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString() + "%";
     }
 
-    // ------------------------------------------------------------------------------------- margin
-
-    /** How safe an account's shorts are. */
     public enum Health { SAFE, WARN, CALL }
 
     public static Health health(Valuation v) {
@@ -197,16 +163,11 @@ public final class Shorts {
         return percent < CALL_PERCENT ? Health.CALL : percent < WARN_PERCENT ? Health.WARN : Health.SAFE;
     }
 
-    /** Net worth as a percent of what the account is short. */
     public static double percent(Valuation v) {
         if (v.shortValue().signum() <= 0) return Double.POSITIVE_INFINITY;
         return v.netWorth().multiply(HUNDRED).divide(v.shortValue(), 2, RoundingMode.HALF_UP).doubleValue();
     }
 
-    /**
-     * The most cash that can leave the account: free cash, as long as what stays is enough for its
-     * shorts. Without this, a player could take their money out and leave the risk behind.
-     */
     public static BigDecimal withdrawable(Account account, Map<String, Quote> quotes) {
         BigDecimal free = account.availableCash();
         if (account.shorts.isEmpty()) return free;
@@ -215,17 +176,8 @@ public final class Shorts {
         return free.min(v.netWorth().subtract(needed)).max(BigDecimal.ZERO);
     }
 
-    /** One trade of an automatic buyback: shares bought back, or owned shares sold to pay for it. */
     public record ForcedTrade(String symbol, boolean cover, BigDecimal price, Ledger.Fill fill) {}
 
-    /**
-     * Buys back shares, the largest short first, until net worth is {@link #SAFE_PERCENT} percent of
-     * what's still short. Pays with cash first (cancelling limit buys that hold it), then by selling
-     * what the account owns, the largest holding first. If all of that isn't enough, the rest of the
-     * debt is dropped and the account is left with $0.
-     *
-     * @param quotes the latest prices; stocks without one are left alone
-     */
     public static List<ForcedTrade> buyBack(Account account, Map<String, Quote> quotes, long now, StockConfig config) {
         List<ForcedTrade> out = new ArrayList<>();
         Valuation v = Valuation.of(account, quotes);
@@ -254,7 +206,6 @@ public final class Shorts {
         return q == null ? BigDecimal.ZERO : BigDecimal.valueOf(q.price());
     }
 
-    /** Frees up {@code needed} dollars of cash: cancels limit buys, then sells holdings, the largest first. */
     private static void raiseCash(Account account, BigDecimal needed, Map<String, Quote> quotes, long now, StockConfig config,
                                   List<ForcedTrade> out) {
         for (int i = account.orders.size() - 1; i >= 0 && account.availableCash().compareTo(needed) < 0; i--) {
@@ -269,7 +220,6 @@ public final class Shorts {
             if (missing.signum() <= 0) return;
             BigDecimal price = price(quotes, symbol);
             if (price.signum() <= 0) continue;
-            // Orders that hold the shares (stops and limit sells) go first; the sale comes before them.
             account.orders.removeIf(o -> !o.buy && o.symbol.equals(symbol));
             BigDecimal dollars = missing.add(config.commissionPerTrade);
             TradeAmount amount = dollars.compareTo(values.get(symbol)) >= 0 ? new TradeAmount(TradeAmount.Kind.ALL, BigDecimal.ZERO)
@@ -279,12 +229,10 @@ public final class Shorts {
         }
     }
 
-    /** Changes a short by a number of shares, for a stock split. */
     static void resize(Account account, String symbol, BigDecimal shares) {
         Account.ShortPosition s = account.shorts.computeIfAbsent(symbol, k -> new Account.ShortPosition());
         s.shares = shares;
         if (shares.signum() <= 0) {
-            // The shares are gone, so what was set aside for them is the player's.
             account.cash = account.cash.add(s.proceeds);
             account.realizedProfit = account.realizedProfit.add(s.proceeds);
             account.shorts.remove(symbol);

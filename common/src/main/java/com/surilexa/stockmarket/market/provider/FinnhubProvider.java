@@ -55,7 +55,7 @@ public final class FinnhubProvider implements MarketDataProvider {
         double price = num(o, "c");
         double prevClose = num(o, "pc");
         if (price <= 0 && prevClose <= 0) {
-            return null; // Finnhub answers unknown symbols with all zeros.
+            return null;
         }
         long t = (long) num(o, "t") * 1000L;
         long now = System.currentTimeMillis();
@@ -63,7 +63,6 @@ public final class FinnhubProvider implements MarketDataProvider {
                 t > 0 ? t : now, now, name());
     }
 
-    /** Finnhub's "basic financials" for one stock: market cap, P/E, the year's high and low, and more. */
     public JsonObject fetchMetrics(String symbol) throws ProviderException {
         JsonElement json = Http.getJson(BASE + "/stock/metric?symbol=" + encode(symbol) + "&metric=all", Map.of("X-Finnhub-Token", key()));
         if (!json.isJsonObject()) throw new ProviderException("Unexpected company numbers response");
@@ -90,7 +89,6 @@ public final class FinnhubProvider implements MarketDataProvider {
             String symbol = str(o, "symbol");
             String type = str(o, "type").toLowerCase(java.util.Locale.ROOT);
             if (symbol.isEmpty() || symbol.length() > 10) continue;
-            // Leave out warrants, units, rights, preferred shares and mutual funds; people search for stocks and ETFs.
             if (type.contains("wrt") || type.contains("unit") || type.contains("right") || type.contains("pref")
                     || type.contains("open-end") || type.contains("mutual")) continue;
             out.add(new com.surilexa.stockmarket.market.search.SymbolInfo(symbol, prettyName(str(o, "description")), null, false));
@@ -103,7 +101,6 @@ public final class FinnhubProvider implements MarketDataProvider {
         return e == null || e.isJsonNull() ? "" : e.getAsString().trim();
     }
 
-    /** "NVIDIA CORP" becomes "Nvidia Corp" so long lists are easier to read. Mixed-case names are kept. */
     static String prettyName(String name) {
         if (name.isEmpty() || !name.equals(name.toUpperCase(java.util.Locale.ROOT))) return name;
         StringBuilder out = new StringBuilder(name.length());
@@ -113,6 +110,11 @@ public final class FinnhubProvider implements MarketDataProvider {
             start = !Character.isLetterOrDigit(c) && c != '\'';
         }
         return out.toString();
+    }
+
+    public static void check(String key) throws ProviderException {
+        JsonElement json = Http.getJson(BASE + "/quote?symbol=AAPL", Map.of("X-Finnhub-Token", key));
+        if (!json.isJsonObject() || num(json.getAsJsonObject(), "pc") <= 0) throw new ProviderException("no price came back");
     }
 
     private static String key() {

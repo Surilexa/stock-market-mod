@@ -30,7 +30,6 @@ public final class ComputerDesktop {
     private static final int GEAR_W = 14;
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("h:mm a", Locale.US);
 
-    /** What a taskbar spot does. */
     public static final int NOTHING = -1;
     public static final int APPS_BUTTON = 0;
     public static final int STOCKS_BUTTON = 1;
@@ -38,25 +37,18 @@ public final class ComputerDesktop {
     public static final int SETTINGS_BUTTON = 3;
     public static final int COMPETITIONS_BUTTON = 4;
     public static final int POWER_BUTTON = 5;
-    /** What a window's title bar button does. */
     public static final int MINIMIZE = 1;
     public static final int CLOSE = 2;
-    /** Fills the screen, or makes the window smaller again. */
     public static final int RESIZE = 3;
-    /** Keeps the window on the screen, where it is. */
     public static final int PIN = 4;
     private static final int TITLE_BUTTON_W = 14;
 
     private ComputerDesktop() {}
 
-    /** Room the taskbar takes at the bottom, or 0 when the window is too short to fit both. */
     public static int taskbarRoom(int screenH, int windowH) {
         return screenH >= windowH + TASKBAR_H ? TASKBAR_H : 0;
     }
 
-    // ---------------------------------------------------------------------------------- wallpaper
-
-    /** Sky, a few clouds (or stars, in Dark) and two rows of blocky hills. */
     public static void drawWallpaper(GuiGraphicsExtractor g, int w, int h) {
         Theme.useComputer();
         g.fillGradient(0, 0, w, h, Theme.SKY_TOP, Theme.SKY_BOTTOM);
@@ -69,7 +61,6 @@ public final class ComputerDesktop {
         hills(g, w, h, h * 66 / 100, h * 8 / 100, 0.017, 4.1, Theme.HILL_NEAR, Theme.HILL_NEAR_TOP);
     }
 
-    /** Scattered one- and two-pixel stars, the same every frame. */
     private static void stars(GuiGraphicsExtractor g, int w, int h) {
         long seed = 0x5DEECE66DL;
         for (int i = 0; i < w * h / 900; i++) {
@@ -89,7 +80,6 @@ public final class ComputerDesktop {
         g.fill(x + 6 * s, y - 5 * s, x + 9 * s, y - 3 * s, c);
     }
 
-    /** One row of hills in 4-pixel blocks, with a lighter grass edge on top. */
     private static void hills(GuiGraphicsExtractor g, int w, int h, int base, int amp, double freq, double phase, int body, int grass) {
         for (int x = 0; x < w; x += 4) {
             double wave = Math.sin(x * freq + phase) * 0.65 + Math.sin(x * freq * 2.3 + phase * 1.7) * 0.35;
@@ -100,15 +90,11 @@ public final class ComputerDesktop {
         }
     }
 
-    // ------------------------------------------------------------------------------------ taskbar
-
-    /** The taskbar along the bottom of the screen. {@code active} is the app on screen now. */
     public static void drawTaskbar(GuiGraphicsExtractor g, Font font, int w, int h, App active, boolean appsOpen, int mouseX, int mouseY) {
         int y = h - TASKBAR_H;
         g.fillGradient(0, y, w, h, Theme.BAR_TOP, Theme.BAR_BOTTOM);
         g.fill(0, y, w, y + 1, Theme.BAR_EDGE);
 
-        // Power, in the corner.
         int spot = at(w, h, mouseX, mouseY);
         boolean overPower = spot == POWER_BUTTON;
         g.fill(0, y + 1, POWER_W, h, overPower ? Theme.CLOSE_BUTTON_HOT : Theme.CLOSE);
@@ -116,7 +102,6 @@ public final class ComputerDesktop {
         powerIcon(g, 4, y + 4, overPower ? 0xFFFFFFFF : Theme.BUTTON_GLYPH);
         if (overPower) g.setTooltipForNextFrame(font, Component.literal("Turn the Computer off. Pinned windows are back next time"), mouseX, mouseY);
 
-        // Apps: a green button with a little emerald, next to the tray.
         int ax = appsX(font, w);
         g.fillGradient(ax, y + 1, ax + APPS_W, h, spot == APPS_BUTTON || appsOpen ? Theme.START_HOT : Theme.START_TOP, Theme.START_BOTTOM);
         g.fill(ax, y + 1, ax + 1, h, Theme.START_EDGE);
@@ -129,7 +114,6 @@ public final class ComputerDesktop {
         appButton(g, font, bx, y, h, "Competitions", App.COMPETITIONS, active, mouseX, mouseY);
         badge(g, font, bx + APP_BUTTON_W - 3, y + 1, ClientMarketData.podNews());
 
-        // Tray: the Settings gear, market status and the clock.
         int tx = trayX(font, w);
         g.fillGradient(tx, y + 1, w, h, Theme.TRAY_TOP, Theme.TRAY_BOTTOM);
         g.fill(tx, y + 1, tx + 1, h, Theme.TRAY_EDGE);
@@ -149,12 +133,10 @@ public final class ComputerDesktop {
         }
     }
 
-    /** Where the tray starts: the gear, the market dot and the clock fit to its right. */
     private static int trayX(Font font, int w) {
         return w - (font.width(LocalTime.now().format(CLOCK)) + GEAR_W + 16);
     }
 
-    /** Where the Apps button starts: right before the tray. */
     private static int appsX(Font font, int w) {
         return trayX(font, w) - APPS_W;
     }
@@ -166,7 +148,6 @@ public final class ComputerDesktop {
         g.fill(x, y + 2, x + APP_BUTTON_W, h - 1, on ? Theme.APP_ON : over ? Theme.APP_HOT : Theme.APP_IDLE);
         if (on && Theme.style() != Theme.Style.XP) g.fill(x, h - 2, x + APP_BUTTON_W, h - 1, Theme.APP_ON_EDGE);
         else g.fill(x, y + 2, x + APP_BUTTON_W, y + 3, on ? Theme.APP_ON_EDGE : Theme.APP_IDLE_EDGE);
-        // A line under an app that's on screen behind the one in use.
         if (!on && ComputerScreen.onScreen(app) != null) g.fill(x + 3, h - 2, x + APP_BUTTON_W - 3, h - 1, Theme.ACCENT);
         switch (app) {
             case STOCKS -> chartIcon(g, x + 4, y + 4, 10, 8);
@@ -177,10 +158,6 @@ public final class ComputerDesktop {
         return x + APP_BUTTON_W + 3;
     }
 
-    /**
-     * What's under the mouse on the taskbar: {@link #POWER_BUTTON}, an app button,
-     * {@link #APPS_BUTTON}, {@link #SETTINGS_BUTTON} or {@link #NOTHING}.
-     */
     public static int at(int w, int h, double mx, double my) {
         int y = h - TASKBAR_H;
         if (my < y || my >= h) return NOTHING;
@@ -199,7 +176,6 @@ public final class ComputerDesktop {
         return NOTHING;
     }
 
-    /** The Apps menu: every app, then Shut down. Opens above the Apps button. */
     public static DropdownMenu appsMenu(Font font, int w, int h, Minecraft mc, BlockPos pos, ComputerScreen from) {
         int news = ClientMarketData.podNews();
         int rewards = RewardsScreen.waiting();
@@ -230,15 +206,11 @@ public final class ComputerDesktop {
         }, font, w, h);
     }
 
-    // ------------------------------------------------------------------------------------ windows
-
-    /** The title bar's buttons from right to left. A window that fills the screen can't be anchored. */
     private static int[] titleButtons() {
         if (!ComputerSettings.fullScreen()) return new int[]{CLOSE, RESIZE, MINIMIZE, PIN};
         return ComputerSettings.canShrink() ? new int[]{CLOSE, RESIZE, MINIMIZE} : new int[]{CLOSE, MINIMIZE};
     }
 
-    /** An app window's frame and title bar, with its buttons on the right. {@code pinned} is whether it's anchored. */
     public static void drawWindowFrame(GuiGraphicsExtractor g, Font font, int x, int y, int w, int h, String title, boolean pinned, int mouseX, int mouseY) {
         int[] buttons = titleButtons();
         g.outline(x - 1, y - 1, w + 2, h + 2, Theme.FRAME);
@@ -253,7 +225,6 @@ public final class ComputerDesktop {
             boolean hover = button == buttons[i];
             titleButton(g, font, bx, y + 2, buttons[i] == MINIMIZE ? "_" : buttons[i] == CLOSE ? "\u2715" : "", hover, buttons[i] == CLOSE);
             if (buttons[i] == RESIZE) {
-                // One square for filling the screen, two for going back to a window.
                 if (full) {
                     g.outline(bx + 5, y + 4, 5, 4, Theme.BUTTON_GLYPH);
                     g.fill(bx + 3, y + 6, bx + 8, y + 10, hover ? Theme.BUTTON_HOT : Theme.BUTTON);
@@ -264,7 +235,6 @@ public final class ComputerDesktop {
                 }
                 if (hover) g.setTooltipForNextFrame(font, Component.literal(full ? "Make the window smaller, so you can move it" : "Fill the screen"), mouseX, mouseY);
             } else if (buttons[i] == PIN) {
-                // A pushpin, gold while it holds the window.
                 pinIcon(g, bx + 4, y + 4, pinned ? Theme.GOLD : Theme.BUTTON_GLYPH);
                 if (hover) {
                     g.setTooltipForNextFrame(font.split(Component.literal(pinned ? "Pinned: this window stays on the screen beside others, and always opens here. "
@@ -283,7 +253,6 @@ public final class ComputerDesktop {
         g.text(font, label, x + 7 - font.width(label) / 2, y + (label.equals("_") ? 0 : 1), glyph, false);
     }
 
-    /** {@link #MINIMIZE}, {@link #CLOSE}, {@link #RESIZE}, {@link #PIN} or 0 for a window whose frame starts at x, y. */
     public static int windowButtonAt(int x, int y, int w, double mx, double my) {
         if (my < y + 2 || my >= y + 12) return 0;
         int[] buttons = titleButtons();
@@ -294,16 +263,12 @@ public final class ComputerDesktop {
         return 0;
     }
 
-    // -------------------------------------------------------------------------------------- icons
-
-    /** A pushpin, 5 by 7. */
     static void pinIcon(GuiGraphicsExtractor g, int x, int y, int color) {
         g.fill(x + 1, y, x + 4, y + 3, color);
         g.fill(x, y + 3, x + 5, y + 4, color);
         g.fill(x + 2, y + 4, x + 3, y + 7, color);
     }
 
-    /** A power sign, 9 by 9: an open ring with a line in the gap. */
     private static void powerIcon(GuiGraphicsExtractor g, int x, int y, int color) {
         g.fill(x + 4, y, x + 5, y + 5, color);
         g.fill(x + 1, y + 1, x + 3, y + 2, color);
@@ -315,7 +280,6 @@ public final class ComputerDesktop {
         g.fill(x + 2, y + 8, x + 7, y + 9, color);
     }
 
-    /** A green gem, five rows tall. */
     static void emerald(GuiGraphicsExtractor g, int x, int y) {
         g.fill(x + 3, y, x + 7, y + 1, 0xFF9CFFB0);
         g.fill(x + 1, y + 1, x + 9, y + 3, 0xFF3DDB6A);
@@ -325,7 +289,6 @@ public final class ComputerDesktop {
         g.fill(x + 2, y + 2, x + 4, y + 4, 0xFFC8FFD6);
     }
 
-    /** A little screen with a rising price line. */
     static void chartIcon(GuiGraphicsExtractor g, int x, int y, int w, int h) {
         g.fill(x, y, x + w, y + h, 0xFFE8EEF6);
         g.fill(x + 1, y + 1, x + w - 1, y + h - 1, 0xFF14202C);
@@ -336,7 +299,6 @@ public final class ComputerDesktop {
         }
     }
 
-    /** A gear for Settings: eight teeth around a hole, 11 cells across, each {@code s} pixels. */
     static void gear(GuiGraphicsExtractor g, int x, int y, int s, int color) {
         String[] rows = {
                 "....###....",
@@ -366,7 +328,6 @@ public final class ComputerDesktop {
         }
     }
 
-    /** Gold, silver and bronze steps. */
     static void podiumIcon(GuiGraphicsExtractor g, int x, int y, int w, int h) {
         int third = w / 3;
         g.fill(x, y + h * 2 / 5, x + third, y + h, 0xFFC9D1DA);
@@ -374,7 +335,6 @@ public final class ComputerDesktop {
         g.fill(x + w - third, y + h * 3 / 5, x + w, y + h, 0xFFD98B4E);
     }
 
-    /** A small gold cup, 10 by 8. */
     static void trophyIcon(GuiGraphicsExtractor g, int x, int y) {
         g.fill(x, y + 1, x + 10, y + 3, 0xFFD9A520);
         g.fill(x + 2, y, x + 8, y + 4, 0xFFFFCC44);
@@ -383,7 +343,6 @@ public final class ComputerDesktop {
         g.fill(x + 2, y + 6, x + 8, y + 8, 0xFFB98A16);
     }
 
-    /** A small red present with a gold ribbon, 10 by 9. */
     static void giftIcon(GuiGraphicsExtractor g, int x, int y) {
         g.fill(x + 2, y, x + 4, y + 2, 0xFFFFCC44);
         g.fill(x + 6, y, x + 8, y + 2, 0xFFFFCC44);
@@ -392,7 +351,6 @@ public final class ComputerDesktop {
         g.fill(x + 4, y + 1, x + 6, y + 9, 0xFFFFCC44);
     }
 
-    /** How many new things wait in an app, on a red spot whose middle is at {@code x}. Nothing for 0. */
     static void badge(GuiGraphicsExtractor g, Font font, int x, int y, int count) {
         if (count <= 0) return;
         String text = count > 9 ? "9+" : String.valueOf(count);
@@ -401,7 +359,6 @@ public final class ComputerDesktop {
         g.text(font, text, x - w / 2 + (w - font.width(text) + 1) / 2, y + 1, 0xFFFFFFFF, false);
     }
 
-    /** True once the player walks too far from the Computer (like walking away from a chest). */
     public static boolean tooFar(Minecraft mc, BlockPos pos) {
         return pos != null && mc.player != null && mc.player.distanceToSqr(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5)
                 > ComputerBlock.MAX_DISTANCE * ComputerBlock.MAX_DISTANCE;

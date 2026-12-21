@@ -20,16 +20,10 @@ public final class LimitOrders {
 
     private LimitOrders() {}
 
-    /**
-     * When an order ends, given when it starts (see
-     * {@link com.surilexa.stockmarket.market.MarketHours#sessionStart}): {@code hours} after the
-     * start, or for {@code hours <= 0}, the market close of the day it starts.
-     */
     public static long expiryFor(int hours, long start) {
         return hours <= 0 ? com.surilexa.stockmarket.market.MarketHours.nextClose(start) : start + hours * 3_600_000L;
     }
 
-    /** A placed (or refused) order. */
     public record Placed(TradeResult result, Account.Order order) {
         static Placed fail(String message) {
             return new Placed(TradeResult.fail(message), null);
@@ -40,24 +34,11 @@ public final class LimitOrders {
         }
     }
 
-    /**
-     * Checks a new order and, if it's fine, adds it to the account and sets aside the cash (buys)
-     * or shares (sells) it needs, so they can't be spent or sold twice.
-     *
-     * @param expiresAt epoch millis when the order ends if it hasn't filled
-     */
     public static Placed place(Account account, String symbol, boolean buy, TradeAmount amount, BigDecimal limit,
                                long now, long expiresAt, StockConfig config) {
         return place(account, symbol, buy, amount, limit, now, now, expiresAt, config);
     }
 
-    /**
-     * Like {@link #place(Account, String, boolean, TradeAmount, BigDecimal, long, long, StockConfig)},
-     * for an order that starts later: one placed while the market is closed starts at the next open,
-     * and its hours (up to {@code maxOrderHours}) count from then.
-     *
-     * @param start epoch millis when the order starts looking for its price
-     */
     public static Placed place(Account account, String symbol, boolean buy, TradeAmount amount, BigDecimal limit,
                                long now, long start, long expiresAt, StockConfig config) {
         long from = Math.max(now, start);
@@ -129,7 +110,6 @@ public final class LimitOrders {
                 case DOLLARS -> {
                     BigDecimal dollars = Money.cash(amount.value(), RoundingMode.DOWN);
                     if (dollars.signum() <= 0) return Placed.fail("Amount must be at least $0.01");
-                    // The most shares it can take: at the limit price. A higher price takes fewer.
                     BigDecimal shares = config.allowFractionalShares
                             ? dollars.divide(limit, Money.SHARE_SCALE, RoundingMode.UP)
                             : dollars.divide(limit, 0, RoundingMode.UP);
@@ -151,23 +131,12 @@ public final class LimitOrders {
         return new Placed(TradeResult.ok("Placed order #" + order.id + ": " + describe(order)), order);
     }
 
-    /**
-     * True when {@code price} is good enough for a limit order: at or below a buy's limit, at or
-     * above a sell's. Always false for stops; see {@link StopOrders#fires}.
-     */
     public static boolean crosses(Account.Order order, BigDecimal price) {
         if (order.isStop() || price == null || price.signum() <= 0) return false;
         int c = price.compareTo(order.limit);
         return order.buy ? c <= 0 : c >= 0;
     }
 
-    /**
-     * Removes the order (releasing what it held) and trades it at {@code price}: a limit order or
-     * a stop that was reached. The order may use
-     * everything it set aside, even if an op has since taken cash or shares away and the account
-     * now holds more for orders than it has: the first order to fill gets what is left. If the
-     * trade can't happen any more, the order stays removed and the failed fill says why.
-     */
     public static Ledger.Fill fill(Account account, Account.Order order, BigDecimal price, StockConfig config) {
         account.orders.remove(order);
         TradeAmount amount = TradeAmount.parse(order.amount);
@@ -181,7 +150,6 @@ public final class LimitOrders {
         return Ledger.fillSell(account, order.symbol, amount, price, config, account.availableShares(order.symbol).max(own));
     }
 
-    /** Removes and returns the orders that ended at or before {@code now}. */
     public static List<Account.Order> expire(Account account, long now) {
         List<Account.Order> ended = new ArrayList<>();
         for (Iterator<Account.Order> it = account.orders.iterator(); it.hasNext(); ) {
@@ -194,7 +162,6 @@ public final class LimitOrders {
         return ended;
     }
 
-    /** Removes and returns the order with this number, or null. */
     public static Account.Order cancel(Account account, int id) {
         for (Iterator<Account.Order> it = account.orders.iterator(); it.hasNext(); ) {
             Account.Order o = it.next();
@@ -206,10 +173,6 @@ public final class LimitOrders {
         return null;
     }
 
-    /**
-     * "buy $500.00 of AAPL at $180.00 or less", "sell 2.5 NVDA at $200.00 or more", or for a stop
-     * "sell 10 AAPL if it falls to $165.00".
-     */
     public static String describe(Account.Order o) {
         if (o.isStop()) return StopOrders.describe(o);
         String what = o.amount.startsWith("$")
@@ -218,7 +181,6 @@ public final class LimitOrders {
         return (o.buy ? "buy " : "sell ") + what + " at " + Money.usd(o.limit) + (o.buy ? " or less" : " or more");
     }
 
-    /** Cents, or hundredths of a cent below $1, like real quotes. */
     static BigDecimal roundPrice(BigDecimal price) {
         return price.compareTo(BigDecimal.ONE) >= 0 ? price.setScale(2, RoundingMode.HALF_UP) : price.setScale(4, RoundingMode.HALF_UP);
     }

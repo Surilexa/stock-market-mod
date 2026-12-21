@@ -36,13 +36,11 @@ final class ItemPickerWindow extends FloatingWindow {
     final int place;
     private final List<Hit> hits = new ArrayList<>();
     private int slot = -1;
-    /** The item that was in the slot when it was picked, so a changed inventory drops the pick. */
     private String item = "";
     private int count;
     private int mouseX;
     private int mouseY;
 
-    /** @param place 0 for 1st place */
     ItemPickerWindow(String podId, int place, int x, int y) {
         super(x, y, WIDTH, HEIGHT, WIDTH, HEIGHT, false);
         this.podId = podId;
@@ -89,7 +87,6 @@ final class ItemPickerWindow extends FloatingWindow {
         g.text(font, "Click a stack to pick it.", cx, cy, Theme.NOTE, false);
         int gx = cx + (cw - 9 * CELL) / 2;
         int y = cy + 12;
-        // Like the inventory screen: three rows, then the hotbar below them.
         for (int row = 0; row < 4; row++) {
             for (int col = 0; col < 9; col++) {
                 int s = row < 3 ? HOTBAR + row * 9 + col : col;
@@ -161,7 +158,6 @@ final class ItemPickerWindow extends FloatingWindow {
         return false;
     }
 
-    /** The wheel changes how many. */
     @Override
     protected void contentScrolled(double amount) {
         if (slot >= 0) count(count + (int) Math.signum(amount));

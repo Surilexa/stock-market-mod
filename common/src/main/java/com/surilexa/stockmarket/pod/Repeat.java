@@ -15,7 +15,6 @@ import java.util.Locale;
  */
 public enum Repeat {
     OFF("Off", 0),
-    /** The next season starts at the first chance after the last one ended. */
     WHEN_OVER("Back to back", 0),
     DAY("Every day", 1),
     WEEK("Every week", 7),
@@ -26,7 +25,6 @@ public enum Repeat {
     private static final long DAY_MS = 24 * 3_600_000L;
 
     public final String label;
-    /** Most days from one start to the next, or 0 when that isn't fixed. */
     private final int days;
 
     Repeat(String label, int days) {
@@ -34,7 +32,6 @@ public enum Repeat {
         this.days = days;
     }
 
-    /** When one season starts and ends, in epoch millis. */
     public record Span(long start, long end) {}
 
     public static Repeat byId(int id) {
@@ -45,18 +42,12 @@ public enum Repeat {
         return this != OFF;
     }
 
-    /** Why a season this long can't come back this often, or null when it can. */
     String problem(long length) {
         if (days == 0 || length <= days * DAY_MS) return null;
         return "A season that comes back " + label.toLowerCase(Locale.ROOT) + " can last at most " + (days == 1 ? "a day" : days + " days")
                 + ". Make it shorter, or repeat it less often";
     }
 
-    /**
-     * The first season at or after {@code after} that follows the pattern. Unless {@code weekends} is
-     * set, a season that was planned for weekdays moves off weekends: the start to Monday and the
-     * end to Friday. A season never runs into the one after it.
-     */
     public Span next(long planStart, long planEnd, long after, boolean weekends) {
         if (!on()) throw new IllegalStateException("This season doesn't repeat");
         ZonedDateTime first = at(planStart);
@@ -89,7 +80,6 @@ public enum Repeat {
         return new Span(ms(start), ms(end));
     }
 
-    /** The start of the {@code n}th season after the first one. */
     private ZonedDateTime start(ZonedDateTime first, int n, boolean skipWeekends) {
         ZonedDateTime t = switch (this) {
             case WEEK -> first.plusWeeks(n);

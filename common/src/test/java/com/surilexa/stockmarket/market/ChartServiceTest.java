@@ -33,13 +33,12 @@ class ChartServiceTest {
     void sessionLineKeepsTimeEvenAcrossQuietMinutes() {
         LocalDate day = LocalDate.of(2026, 12, 18);
         List<AlpacaProvider.Bar> bars = new ArrayList<>();
-        bars.add(new AlpacaProvider.Bar(at(12, 18, 9, 0) / 1000, 99));   // pre-market: left out
+        bars.add(new AlpacaProvider.Bar(at(12, 18, 9, 0) / 1000, 99));
         bars.add(new AlpacaProvider.Bar(at(12, 18, 9, 30) / 1000, 100));
         bars.add(new AlpacaProvider.Bar(at(12, 18, 9, 35) / 1000, 101));
-        // no trades 9:40 and 9:45
         bars.add(new AlpacaProvider.Bar(at(12, 18, 9, 50) / 1000, 104));
-        bars.add(new AlpacaProvider.Bar(at(12, 17, 15, 55) / 1000, 50)); // the day before: left out
-        bars.add(new AlpacaProvider.Bar(at(12, 18, 16, 30) / 1000, 120)); // after hours: left out
+        bars.add(new AlpacaProvider.Bar(at(12, 17, 15, 55) / 1000, 50));
+        bars.add(new AlpacaProvider.Bar(at(12, 18, 16, 30) / 1000, 120));
         assertArrayEquals(new float[]{100, 101, 101, 101, 104}, ChartService.sessionLine(bars, day));
     }
 

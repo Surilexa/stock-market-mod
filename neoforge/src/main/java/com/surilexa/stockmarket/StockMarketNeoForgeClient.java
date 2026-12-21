@@ -36,6 +36,7 @@ public class StockMarketNeoForgeClient {
             e.register(Payloads.Leaderboard.TYPE, (p, ctx) -> ClientMarketData.onLeaderboard(p));
             e.register(Payloads.KeyStats.TYPE, (p, ctx) -> ClientMarketData.onStats(p));
             e.register(Payloads.WorthData.TYPE, (p, ctx) -> ClientMarketData.onWorth(p));
+            e.register(Payloads.SetupStatus.TYPE, (p, ctx) -> ClientMarketData.onSetup(p));
             e.register(PodPayloads.PodsData.TYPE, (p, ctx) -> ClientMarketData.onPods(p));
             e.register(PodPayloads.PodPlayers.TYPE, (p, ctx) -> ClientMarketData.onPodPlayers(p));
             e.register(Payloads.OpenScreen.TYPE, (p, ctx) -> StockClient.onOpenScreen(p));

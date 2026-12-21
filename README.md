@@ -31,6 +31,12 @@ This mod is a game. No real money goes in or out, ever:
 - Every trade only changes numbers saved in the world's `accounts.json` (`pods.json` for season accounts). There's no store, no real-money purchase, and no way to cash out. Emeralds are the only in-game item that converts to dollars.
 - Limit orders, stops, recurring buys and short sales are virtual too: they are kept in the same files and fill against the same live prices as any other trade. Nothing is ever sent to a broker.
 
+It's also safe to run on a big server:
+
+- The server checks every request itself. Each player can only send so many trades, orders and lookups in a short time, and a modified client that floods the server just gets told to wait.
+- Tickers the server has never seen are looked up a few at a time for everyone together, and one without a price isn't asked about again for 10 minutes. So made-up tickers can't use up the server's free Finnhub or Alpaca plan.
+- Accounts are backed up every day for a week, and trade logs start a new file each month (see [How it works](#how-it-works)).
+
 ## Installing
 
 | | Fabric | NeoForge |
@@ -45,7 +51,8 @@ Put the jar for your loader in the `mods` folder of the **server** and of every 
 
 1. Get a free API key from [Finnhub](https://finnhub.io/register). Also get free paper-trading keys from [Alpaca](https://alpaca.markets) if you can: with them the server refreshes every stock in batches, and charts get full price history (see [How prices stay fresh](#how-prices-stay-fresh)).
 2. Start the server once. It creates `config/stockmarket-server.json`.
-3. As an op, run `/stock admin setkey finnhub <your key>` in game or in the server console. It saves the key to `config/stockmarket-server.json` and starts the price feed right away. For Alpaca use `/stock admin setkey alpaca <key id> <secret>`. You can also edit the file and run `/stock admin reload`.
+3. The easiest way: as an op (or the owner of a single-player world), open a Computer, go to **Settings > Server setup**, paste the key and press **Save**. The server checks the key with one price request, then saves it and starts the price feed right away. Ops who join a server with no key get a chat reminder pointing there.
+4. Or run `/stock admin setkey finnhub <your key>` in game or in the server console. It saves the key to `config/stockmarket-server.json` and starts the price feed right away. For Alpaca use `/stock admin setkey alpaca <key id> <secret>`. You can also edit the file and run `/stock admin reload`.
 
 Once the server has a key, every player on it sees live prices. Players never need their own key. Don't put your key in the mod's code or the jar: anyone who downloads the jar could read it and use up your API limit.
 
@@ -371,7 +378,7 @@ Players get new prices every few seconds (`clientSyncIntervalSeconds`). The smal
 - `OrderService` checks every open limit order and stop once a second: it fills limit orders whose price was reached, moves trailing stops up with new highs, sells stops whose price was reached, and ends the ones that ran out of time. It also charges borrow fees and buys back shorts an account can't carry any more. The built-in stock list and sectors are in `common/src/main/resources/com/surilexa/stockmarket/market/catalog.json`.
 - `PodService` starts and ends seasons on time, also while nobody is online as long as the server runs, and pays out the rewards. A season that ended while the server was off is settled when it starts again. When a season that repeats ends, it sets up the next one. Each season account is an account like any other, with the pod's rules instead of the server's.
 - Prices and each player's portfolio are sent to clients with the mod through custom network packets, every few seconds while prices change. The Leaderboard is worked out on the server from every account (at most once every 5 seconds), and for each board only the top 10 plus the asking player's own row are sent.
-- Data is stored in `<world>/data/stockmarket/`: `accounts.json` (including each player's last 50 actions), `prices.json`, `prices-today.json` (today's chart samples), `prices-daily.json` (one price a day for longer charts), `symbols.json` (company names for search), `net-worth.json` (net worth charts), `corporate-actions.json` (dividends and splits), `borrow.json` (which stocks are hard to borrow), `pods.json` (season pods with their accounts and rewards), and the append-only `trades.csv` and `season-trades.csv`.
+- Data is stored in `<world>/data/stockmarket/`: `accounts.json` (including each player's last 50 actions), `prices.json`, `prices-today.json` (today's chart samples), `prices-daily.json` (one price a day for longer charts), `symbols.json` (company names for search), `net-worth.json` (net worth charts), `corporate-actions.json` (dividends and splits), `borrow.json` (which stocks are hard to borrow), `pods.json` (season pods with their accounts and rewards), and the trade logs, a new pair each month: `trades-2026-12.csv` and `season-trades-2026-12.csv`. Each day, the first save keeps a copy of `accounts.json` and `pods.json` in `backups/` (like `accounts-2026-12-21.json`), and the last 7 days are kept. To undo a bad day, stop the server and copy one back. Every file is saved to a temporary file first and then swapped in, so a crash can't leave half of one.
 
 ## Building
 

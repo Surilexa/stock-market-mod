@@ -24,7 +24,6 @@ final class BorrowList {
 
     private final Path file;
     private final AlpacaProvider alpaca;
-    /** Symbol to true when it's hard to borrow. */
     private volatile Map<String, Boolean> hard = Map.of();
     private volatile long fetchedAt;
 
@@ -51,7 +50,6 @@ final class BorrowList {
         return h == null ? BorrowRates.Status.UNKNOWN : h ? BorrowRates.Status.HARD : BorrowRates.Status.EASY;
     }
 
-    /** Downloads the list if it's been a day. Blocks; call on a price thread. */
     void refreshIfStale() {
         long now = System.currentTimeMillis();
         if (!alpaca.isConfigured() || now - fetchedAt < MAX_AGE_MS) return;
@@ -60,10 +58,7 @@ final class BorrowList {
             if (got.isEmpty()) return;
             hard = Map.copyOf(got);
             fetchedAt = now;
-            Files.createDirectories(file.getParent());
-            try (Writer writer = Files.newBufferedWriter(file)) {
-                GSON.toJson(new Saved(now, new TreeMap<>(got)), writer);
-            }
+            com.surilexa.stockmarket.SafeFiles.write(file, GSON.toJson(new Saved(now, new TreeMap<>(got))));
         } catch (MarketDataProvider.ProviderException e) {
             StockMarket.LOG.warn("Could not get the list of hard-to-borrow stocks from Alpaca: {}", e.getMessage());
         } catch (IOException e) {

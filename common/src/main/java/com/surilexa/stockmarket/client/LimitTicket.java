@@ -18,44 +18,30 @@ import java.util.Locale;
  * type, how long a new order lasts, and the text shown for orders.
  */
 public final class LimitTicket {
-    /** {@code hours} sent for an order that lasts until the market closes. */
     public static final int UNTIL_CLOSE = 0;
-    /** {@code hours} sent for a stop that lasts until it's cancelled. */
     public static final int UNTIL_CANCELLED = -1;
     private static final DateTimeFormatter WHEN = DateTimeFormatter.ofPattern("EEE MMM d, h:mm a", Locale.US)
             .withZone(ZoneId.systemDefault());
-    /** "Sat 3:10 AM": when an order would end, in the dropdown. */
     private static final DateTimeFormatter ENDS = DateTimeFormatter.ofPattern("EEE h:mm a", Locale.US).withZone(ZoneId.systemDefault());
 
-    /**
-     * What the ticket's buttons do: trade now, place a limit order, set a stop on shares you own, set
-     * a price alert, or start a recurring buy.
-     */
     public enum Kind { MARKET, LIMIT, STOP, TRAILING, ALERT, REPEAT }
 
-    /** The order type the player picked on the ticket. The Phone has no trailing stops and shows plain stops instead,
-     * and it has no alerts or recurring buys. */
     public static Kind kind = Kind.MARKET;
-    /** The order length the player picked, in hours ({@link #UNTIL_CLOSE} for until the market closes). */
     private static int pickedHours = UNTIL_CLOSE;
-    /** The length picked for stops, which last until cancelled unless the player picks a length. */
     private static int pickedStopHours = UNTIL_CANCELLED;
 
     private LimitTicket() {}
 
-    /** Whether the server allows limit orders (true until the first portfolio arrives). */
     public static boolean allowed() {
         Payloads.Portfolio p = ClientMarketData.portfolio();
         return p == null || p.limitOrders();
     }
 
-    /** Whether the server allows stops (true until the first portfolio arrives). */
     public static boolean stopsAllowed() {
         Payloads.Portfolio p = ClientMarketData.portfolio();
         return p == null || p.stopOrders();
     }
 
-    /** The order type in use: the picked one, or Market when the server doesn't allow it. */
     public static Kind current(boolean phone) {
         return switch (kind) {
             case LIMIT -> allowed() ? Kind.LIMIT : Kind.MARKET;
@@ -67,31 +53,26 @@ public final class LimitTicket {
         };
     }
 
-    /** Whether the server allows price alerts (true until the first portfolio arrives). */
     public static boolean alertsAllowed() {
         Payloads.Portfolio p = ClientMarketData.portfolio();
         return p == null || p.priceAlerts();
     }
 
-    /** Whether the server allows recurring buys (true until the first portfolio arrives). */
     public static boolean recurringAllowed() {
         Payloads.Portfolio p = ClientMarketData.portfolio();
         return p == null || p.recurringBuys();
     }
 
-    /** The player's price alerts, oldest first. */
     public static List<Payloads.AlertEntry> alerts() {
         Payloads.Portfolio p = ClientMarketData.portfolio();
         return p == null ? List.of() : p.alerts();
     }
 
-    /** The player's recurring buys, oldest first. */
     public static List<Payloads.RecurringEntry> recurring() {
         Payloads.Portfolio p = ClientMarketData.portfolio();
         return p == null ? List.of() : p.recurring();
     }
 
-    /** The schedules the ticket offers for recurring buys. The command takes any day of the month. */
     private static final List<String> SCHEDULES = List.of("daily", "mon", "tue", "wed", "thu", "fri", "month-1", "month-15");
     private static String pickedSchedule = "mon";
 
@@ -107,13 +88,11 @@ public final class LimitTicket {
         if (index >= 0 && index < SCHEDULES.size()) pickedSchedule = SCHEDULES.get(index);
     }
 
-    /** "Every weekday", "Every Monday", "Monthly (day 15)". */
     public static String scheduleLabel(String schedule) {
         if (schedule.startsWith("month-")) return "Monthly (day " + schedule.substring(6) + ")";
         return com.surilexa.stockmarket.trade.StopOrders.capitalized(com.surilexa.stockmarket.trade.RecurringBuys.describeSchedule(schedule));
     }
 
-    /** "Daily", "Mondays", "Day 15": for the narrow column on the Orders tab. */
     public static String shortSchedule(String schedule) {
         if (schedule.equals("daily")) return "Daily";
         if (schedule.startsWith("month-")) return "Day " + schedule.substring(6);
@@ -130,28 +109,23 @@ public final class LimitTicket {
         return out;
     }
 
-    /** "Dec 21", when a recurring buy happens next. */
     public static String nextDate(long epochMs) {
         return DateTimeFormatter.ofPattern("MMM d", Locale.US).withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(epochMs));
     }
 
-    /** How far the price has to move to set off an alert, in percent, or NaN for a move alert or without a price. */
     public static double alertAway(Payloads.AlertEntry a, Payloads.QuoteEntry q) {
         if (q == null || q.price() <= 0 || a.price().isEmpty()) return Double.NaN;
         return (Double.parseDouble(a.price()) - q.price()) / q.price() * 100.0;
     }
 
-    /** True when Buy and Sell should place limit orders right now. */
     public static boolean active() {
         return current(false) == Kind.LIMIT;
     }
 
-    /** True for the two stop types. */
     public static boolean isStop(Kind k) {
         return k == Kind.STOP || k == Kind.TRAILING;
     }
 
-    /** The order types the ticket offers on this server, in menu order. The Phone has no trailing stops. */
     public static List<Kind> kinds(boolean phone) {
         List<Kind> out = new ArrayList<>(List.of(Kind.MARKET));
         if (allowed()) out.add(Kind.LIMIT);
@@ -164,7 +138,6 @@ public final class LimitTicket {
         return out;
     }
 
-    /** The order type button's text: "Market", "Limit", "Stop" or "Trail". */
     public static String kindLabel(Kind k) {
         return switch (k) {
             case MARKET -> "Market";
@@ -176,16 +149,11 @@ public final class LimitTicket {
         };
     }
 
-    /** The longest an order can stay open on this server, in hours. */
     public static int maxHours() {
         Payloads.Portfolio p = ClientMarketData.portfolio();
         return p == null || p.maxOrderHours() <= 0 ? 72 : p.maxOrderHours();
     }
 
-    /**
-     * The lengths a player can pick: until the close, then every 8 hours up to 72 (or the server's
-     * limit). Servers that allow longer orders also get daily steps up to a week, then weekly ones.
-     */
     public static List<Integer> durations() {
         int max = maxHours();
         List<Integer> out = new ArrayList<>();
@@ -197,7 +165,6 @@ public final class LimitTicket {
         return out;
     }
 
-    /** Hours to send for the picked length, or the longest allowed one if the server's limit is lower. */
     public static int hours() {
         List<Integer> d = durations();
         if (d.contains(pickedHours)) return pickedHours;
@@ -206,7 +173,6 @@ public final class LimitTicket {
         return best;
     }
 
-    /** "Until close" or "72 hours" for the picked length. */
     public static String durationLabel() {
         return durationLabel(hours());
     }
@@ -215,7 +181,6 @@ public final class LimitTicket {
         return h == UNTIL_CLOSE ? "Until close" : h + (h == 1 ? " hour" : " hours");
     }
 
-    /** The picked length for a narrow button: "To close" or "72 hours". */
     public static String shortDurationLabel() {
         int h = hours();
         return h == UNTIL_CLOSE ? "To close" : durationLabel(h);
@@ -229,21 +194,16 @@ public final class LimitTicket {
         return what + startNote() + " Click to pick another length. Orders fill while you're offline, too.";
     }
 
-    // ------------------------------------------------------------------------------------ stops
-
-    /** Longest a stop can stay open on this server, in days; 0 means until it's cancelled. */
     public static int maxStopDays() {
         Payloads.Portfolio p = ClientMarketData.portfolio();
         return p == null ? 0 : p.maxStopDays();
     }
 
-    /** Widest trailing stop on this server, in percent. */
     public static int maxTrailPercent() {
         Payloads.Portfolio p = ClientMarketData.portfolio();
         return p == null || p.maxTrailPercent() <= 0 ? 50 : p.maxTrailPercent();
     }
 
-    /** The lengths a stop can have: until cancelled (or the server's longest), then the same lengths as limit orders. */
     public static List<Integer> stopDurations() {
         List<Integer> out = new ArrayList<>();
         out.add(UNTIL_CANCELLED);
@@ -251,7 +211,6 @@ public final class LimitTicket {
         return out;
     }
 
-    /** Hours to send for the picked stop length. */
     public static int stopHours() {
         List<Integer> d = stopDurations();
         if (d.contains(pickedStopHours)) return pickedStopHours;
@@ -260,14 +219,12 @@ public final class LimitTicket {
         return best;
     }
 
-    /** "Until cancelled", "30 days" (a server's longest), "Until close" or "72 hours". */
     public static String stopDurationLabel(int h) {
         if (h != UNTIL_CANCELLED) return durationLabel(h);
         int days = maxStopDays();
         return days > 0 ? days + (days == 1 ? " day" : " days") : "Until cancelled";
     }
 
-    /** The picked stop length for a narrow button: "No end", "30 days", "To close" or "72 hours". */
     public static String shortStopDurationLabel() {
         int h = stopHours();
         if (h == UNTIL_CANCELLED) return maxStopDays() > 0 ? stopDurationLabel(h) : "No end";
@@ -285,7 +242,6 @@ public final class LimitTicket {
         return what + " Click to pick another length. Stops work while you're offline, too.";
     }
 
-    /** The stop lengths for the dropdown. */
     public static List<DropdownMenu.Option> stopDurationOptions() {
         List<DropdownMenu.Option> out = new ArrayList<>();
         for (int h : stopDurations()) {
@@ -313,19 +269,16 @@ public final class LimitTicket {
         if (index >= 0 && index < d.size()) pickedStopHours = d.get(index);
     }
 
-    /** A starting stop: 5% under the price, rounded like a price. */
     public static String startingStop(Payloads.QuoteEntry q) {
         if (q == null || q.price() <= 0) return "";
         BigDecimal p = BigDecimal.valueOf(q.price()).multiply(new BigDecimal("0.95"));
         return p.setScale(p.compareTo(BigDecimal.ONE) >= 0 ? 2 : 4, RoundingMode.HALF_UP).toPlainString();
     }
 
-    /** A starting trail: 10% under the high. */
     public static String startingTrail() {
         return "10";
     }
 
-    /** What to put in the price box when switching to {@code k}: the price, a stop under it, or a trail. */
     public static String startingValue(Kind k, Payloads.QuoteEntry q) {
         return switch (k) {
             case LIMIT -> startingLimit(q);
@@ -335,15 +288,10 @@ public final class LimitTicket {
         };
     }
 
-    /** The stop or trail box's value as the server expects it, or "" when it isn't a number above 0. */
     public static String stopText(String typed) {
         return limitText(typed.replace("%", ""));
     }
 
-    /**
-     * Why the stop in the box can't be placed, or null when it can: a stop has to be under the
-     * price, and a trail between 1% and the server's widest.
-     */
     public static String stopProblem(Kind k, String typed, Payloads.QuoteEntry q) {
         String text = stopText(typed);
         if (text.isEmpty()) return k == Kind.TRAILING ? "Enter a trail, like 10 for 10%" : "Enter a stop price";
@@ -359,7 +307,6 @@ public final class LimitTicket {
         return null;
     }
 
-    /** What the stop in the box would do: "Sells at $162.64 (-5.0%)", or for a trail "Starts at $154.08 (-10%)". */
     public static String stopEstimate(Kind k, String typed, Payloads.QuoteEntry q) {
         String text = stopText(typed);
         if (text.isEmpty() || q == null || q.price() <= 0 || stopProblem(k, typed, q) != null) return "";
@@ -373,7 +320,6 @@ public final class LimitTicket {
         return "Sells at " + Money.usd(value) + String.format(Locale.US, " (-%.1f%%)", below);
     }
 
-    /** The player's stops on {@code symbol}, the highest stop (the first to sell) first. */
     public static List<Payloads.OrderEntry> stopsFor(String symbol) {
         List<Payloads.OrderEntry> out = new ArrayList<>();
         for (Payloads.OrderEntry o : orders()) if (o.isStop() && o.symbol().equals(symbol)) out.add(o);
@@ -381,21 +327,15 @@ public final class LimitTicket {
         return out;
     }
 
-    /** True when the player has a stop on {@code symbol}. */
     public static boolean protectedStock(String symbol) {
         for (Payloads.OrderEntry o : orders()) if (o.isStop() && o.symbol().equals(symbol)) return true;
         return false;
     }
 
-    /**
-     * True when {@code symbol} has a stop and no free shares are left without one. Shares in a limit
-     * sell can't take a stop as well, so they don't count against it.
-     */
     public static boolean fullyProtected(String symbol) {
         return protectedStock(symbol) && freeShares(symbol).signum() <= 0;
     }
 
-    /** A stop's price now (a trailing stop's rises with the price). */
     public static BigDecimal stopPrice(Payloads.OrderEntry o) {
         try {
             return o.stop().isEmpty() ? BigDecimal.ZERO : new BigDecimal(o.stop());
@@ -404,7 +344,6 @@ public final class LimitTicket {
         }
     }
 
-    /** "10%" for a trailing stop's distance under its high. */
     public static String trail(Payloads.OrderEntry o) {
         try {
             return new BigDecimal(o.trail()).stripTrailingZeros().toPlainString() + "%";
@@ -413,12 +352,10 @@ public final class LimitTicket {
         }
     }
 
-    /** "$165.00" for a stop, "10% trail" for a trailing stop: for the Portfolio list. */
     public static String stopCell(Payloads.OrderEntry o) {
         return o.trailing() ? trail(o) + " trail" : Money.usd(stopPrice(o));
     }
 
-    /** "Stop $165.00, 3.6% under" or "Trail 10%, stop $108.00": the ticket's protection line. */
     public static String stopLine(Payloads.OrderEntry o, Payloads.QuoteEntry q) {
         BigDecimal stop = stopPrice(o);
         if (o.trailing()) return "Trail " + trail(o) + ", stop " + Money.usd(stop);
@@ -428,29 +365,22 @@ public final class LimitTicket {
         return "Stop " + Money.usd(stop) + String.format(Locale.US, ", %.1f%% under", below);
     }
 
-    /** "Buy", "Sell", "Stop" or "Trail": an order's type for lists. */
     public static String typeLabel(Payloads.OrderEntry o) {
         if (o.trailing()) return "Trail";
         if (o.isStop()) return "Stop";
         return o.buy() ? "Buy" : "Sell";
     }
 
-    /** "order", "stop" or "trailing stop", for "Cancel stop #14". */
     public static String noun(Payloads.OrderEntry o) {
         return o.trailing() ? "trailing stop" : o.isStop() ? "stop" : "order";
     }
 
-    /**
-     * How far the price has to move to reach the order, in percent of the price now: negative when
-     * it has to fall. NaN without a price.
-     */
     public static double away(Payloads.OrderEntry o, Payloads.QuoteEntry q) {
         if (q == null || q.price() <= 0) return Double.NaN;
         BigDecimal target = o.isStop() ? stopPrice(o) : new BigDecimal(o.limit());
         return (target.doubleValue() - q.price()) / q.price() * 100;
     }
 
-    /** True when the price is already past the order's price, so it fills or sells at the next check while trading is allowed. */
     public static boolean reached(Payloads.OrderEntry o, Payloads.QuoteEntry q) {
         if (q == null || q.price() <= 0) return false;
         if (o.isStop()) return q.price() <= stopPrice(o).doubleValue();
@@ -458,21 +388,18 @@ public final class LimitTicket {
         return o.buy() ? q.price() <= limit : q.price() >= limit;
     }
 
-    /** Shares of {@code symbol} set aside for sell orders and stops. */
     public static BigDecimal heldShares(String symbol) {
         BigDecimal total = BigDecimal.ZERO;
         for (Payloads.OrderEntry o : orders()) if (!o.buy() && o.symbol().equals(symbol)) total = total.add(new BigDecimal(o.held()));
         return total;
     }
 
-    /** Shares of {@code symbol} that no sell order or stop holds yet: what a new stop can protect. */
     public static BigDecimal freeShares(String symbol) {
         Payloads.Holding h = ClientMarketData.holding(symbol);
         if (h == null) return BigDecimal.ZERO;
         return new BigDecimal(h.shares()).subtract(heldShares(symbol)).max(BigDecimal.ZERO);
     }
 
-    /** Why a new stop on {@code symbol} can't be set, the same reasons the server gives, or null when it can. */
     public static String stopBlocked(String symbol) {
         if (symbol == null || ClientMarketData.holding(symbol) == null) return "You don't own any " + symbol;
         if (freeShares(symbol).signum() <= 0) {
@@ -481,22 +408,16 @@ public final class LimitTicket {
         return null;
     }
 
-    /**
-     * When an order placed now would start: now while the account can trade, otherwise the next open
-     * (Monday morning on a weekend). The server works it out the same way.
-     */
     public static long startTime() {
         Payloads.MarketSnapshot snap = ClientMarketData.snapshot();
         return ClientMarketData.rules().orderStart(System.currentTimeMillis(), snap != null && snap.marketOpen(),
                 snap != null && snap.extendedHours());
     }
 
-    /** What a waiting order waits for: the open, or pre-market trading for an account with extended hours. */
     private static String opening() {
         return ClientMarketData.rules().hours() == TradingRules.Hours.REGULAR ? "the market opens" : "pre-market trading starts";
     }
 
-    /** " The market is closed, so the order starts when the market opens (Mon 8:30 AM)..." or "" while it's open. */
     private static String startNote() {
         long start = startTime();
         return start > System.currentTimeMillis()
@@ -504,13 +425,11 @@ public final class LimitTicket {
                 : "";
     }
 
-    /** When an order of {@code h} hours placed now would end. */
     public static long endTime(int h) {
         long start = startTime();
         return h == UNTIL_CLOSE ? com.surilexa.stockmarket.market.MarketHours.nextClose(start) : start + h * 3_600_000L;
     }
 
-    /** The order lengths for the dropdown, each with the day and time it would end on this computer's clock. */
     public static List<DropdownMenu.Option> durationOptions() {
         List<DropdownMenu.Option> out = new ArrayList<>();
         String note = startNote();
@@ -525,18 +444,15 @@ public final class LimitTicket {
         return out;
     }
 
-    /** Where the picked length is in {@link #durations()}, to mark it in the dropdown. */
     public static int durationIndex() {
         return durations().indexOf(hours());
     }
 
-    /** Picks the length at {@code index} of {@link #durations()}. */
     public static void pickDuration(int index) {
         List<Integer> d = durations();
         if (index >= 0 && index < d.size()) pickedHours = d.get(index);
     }
 
-    /** The order types for the dropdown, matching {@link #kinds}. */
     public static List<DropdownMenu.Option> kindOptions(boolean phone) {
         List<DropdownMenu.Option> out = new ArrayList<>();
         for (Kind k : kinds(phone)) out.add(new DropdownMenu.Option(kindName(k), kindNote(k), kindTip(k)));
@@ -565,7 +481,6 @@ public final class LimitTicket {
         };
     }
 
-    /** What an order type does in one line. */
     private static String kindAbout(Kind k) {
         return switch (k) {
             case MARKET -> "Buy or sell right now.";
@@ -577,7 +492,6 @@ public final class LimitTicket {
         };
     }
 
-    /** An order type explained: its name, what it does, and then one fact a line. */
     private static String kindTip(Kind k) {
         String facts = switch (k) {
             case MARKET -> fact("Price", "the current one") + fact("When", "right away");
@@ -597,38 +511,32 @@ public final class LimitTicket {
         return "\n\u00a77" + label + ":\u00a7r " + text;
     }
 
-    /** The order type button's tooltip: every type with a line about it. */
     public static String kindsTip(boolean phone) {
         StringBuilder out = new StringBuilder("Click to pick the order type");
         for (Kind k : kinds(phone)) out.append("\n\n\u00a76").append(kindName(k)).append("\u00a7r\n").append(kindAbout(k));
         return out.toString();
     }
 
-    /** Where the order type in use is in {@link #kinds}, to mark it in the dropdown. */
     public static int kindIndex(boolean phone) {
         return Math.max(0, kinds(phone).indexOf(current(phone)));
     }
 
-    /** Picks the order type at {@code index} of {@link #kinds}. */
     public static void pickKind(boolean phone, int index) {
         List<Kind> k = kinds(phone);
         if (index >= 0 && index < k.size()) kind = k.get(index);
     }
 
-    /** The limit price box's value as the server expects it, or "" when it isn't a price. */
     public static String limitText(String typed) {
         BigDecimal price = Money.parse(typed);
         return price != null && price.signum() > 0 ? price.toPlainString() : "";
     }
 
-    /** The current price as a starting limit: cents, or hundredths of a cent under $1. */
     public static String startingLimit(Payloads.QuoteEntry q) {
         if (q == null || q.price() <= 0) return "";
         BigDecimal p = BigDecimal.valueOf(q.price());
         return p.setScale(p.compareTo(BigDecimal.ONE) >= 0 ? 2 : 4, RoundingMode.HALF_UP).toPlainString();
     }
 
-    /** "= 2.7777 sh at $180.00/sh" for a dollar amount, "= $540.00 at $180.00/sh" for shares. */
     public static String estimate(String typedAmount, boolean dollars, String typedLimit) {
         String limitText = limitText(typedLimit);
         String raw = MarketView.amount(typedAmount, dollars);
@@ -639,7 +547,6 @@ public final class LimitTicket {
                 : "= " + Money.usd(amount.multiply(limit).setScale(2, RoundingMode.CEILING)) + " at " + Money.usd(limit) + "/sh";
     }
 
-    /** Cancels an order, stop, alert or recurring buy in the account on screen. */
     public static void cancel(int id) {
         com.surilexa.stockmarket.platform.Services.NETWORK.sendToServer(new Payloads.CancelOrderRequest(ClientMarketData.accountId(), id));
     }
@@ -655,29 +562,22 @@ public final class LimitTicket {
         return out;
     }
 
-    /** Cash set aside for open buy orders. */
     public static BigDecimal heldCash() {
         BigDecimal total = BigDecimal.ZERO;
         for (Payloads.OrderEntry o : orders()) if (o.buy()) total = total.add(new BigDecimal(o.held()));
         return total;
     }
 
-    /** "$500.00" or "2.5 sh". */
     public static String amount(Payloads.OrderEntry o) {
         return o.amount().startsWith("$") ? Money.usd(new BigDecimal(o.amount().substring(1)))
                 : Money.shares(new BigDecimal(o.amount())) + " sh";
     }
 
-    /** "\u2264 $180.00" for a buy, "\u2265 $200.00" for a sell, "$165.00" for a stop. */
     public static String limit(Payloads.OrderEntry o) {
         if (o.isStop()) return Money.usd(stopPrice(o));
         return (o.buy() ? "\u2264 " : "\u2265 ") + Money.usd(new BigDecimal(o.limit()));
     }
 
-    /**
-     * "Buy $500.00 of AAPL at $180.00 or less", "Sell 10 AAPL if it falls to $165.00", "Sell 5 NVDA
-     * if it falls 10% from its high".
-     */
     public static String describe(Payloads.OrderEntry o) {
         String what = o.amount().startsWith("$") ? Money.usd(new BigDecimal(o.amount().substring(1))) + " of " + o.symbol()
                 : Money.shares(new BigDecimal(o.amount())) + " " + o.symbol();
@@ -686,7 +586,6 @@ public final class LimitTicket {
         return (o.buy() ? "Buy " : "Sell ") + what + " at " + Money.usd(new BigDecimal(o.limit())) + (o.buy() ? " or less" : " or more");
     }
 
-    /** Lines for an order's tooltip. */
     public static List<String> details(Payloads.OrderEntry o, Payloads.QuoteEntry q) {
         List<String> lines = new ArrayList<>();
         String noun = noun(o);
@@ -697,7 +596,6 @@ public final class LimitTicket {
         }
         if (q != null) {
             double away = away(o, q);
-            // The percent is the move from today's price that reaches the order, like the Away column.
             String where = Double.isNaN(away) ? "" : String.format(Locale.US, ", and has to %s %.1f%% to reach %s",
                     away < 0 ? "fall" : "rise", Math.abs(away), o.isStop() ? "the stop" : "your limit");
             lines.add(o.symbol() + " is at " + Money.usd(q.price()) + " now" + (reached(o, q) ? "" : where));
@@ -714,7 +612,6 @@ public final class LimitTicket {
         return lines;
     }
 
-    /** "2d", "5h" or "45m" until {@code epochMs}, or "No end" for a stop that lasts until cancelled. For tight spaces. */
     public static String shortTimeLeft(long epochMs) {
         if (epochMs == Long.MAX_VALUE) return "No end";
         long mins = Math.max(0, (epochMs - System.currentTimeMillis()) / 60_000);
@@ -723,12 +620,10 @@ public final class LimitTicket {
         return Math.max(1, mins) + "m";
     }
 
-    /** Cash that isn't held for buy orders. */
     public static BigDecimal freeCash() {
         return ClientMarketData.cash().subtract(heldCash()).max(BigDecimal.ZERO);
     }
 
-    /** "3h 20m", "2d 4h", "45m" until {@code epochMs}, or "No end" for a stop that lasts until cancelled. */
     public static String timeLeft(long epochMs) {
         if (epochMs == Long.MAX_VALUE) return "No end";
         long mins = Math.max(0, (epochMs - System.currentTimeMillis()) / 60_000);

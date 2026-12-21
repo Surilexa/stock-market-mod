@@ -18,23 +18,18 @@ import java.util.UUID;
 /**
  * An account that trades, and whose it is: a player's main account, or their season account in a
  * pod. Server thread only.
- *
- * @param pod the season's pod, or null for a main account
  */
 public record Trader(UUID player, Account account, Pod pod) {
-    /** The player's main account, made when they don't have one yet. */
     public static Trader main(ServerPlayer player) {
         return new Trader(player.getUUID(), AccountStore.get().getOrCreate(player.getUUID(), player.getPlainTextName()), null);
     }
 
-    /** The account the player is using now: their main one, unless they switched to a season. */
     public static Trader of(ServerPlayer player) {
         UUID id = player.getUUID();
         Pod pod = AccountStore.get().pods().active(id);
         return pod == null ? main(player) : new Trader(id, pod.account(id), pod);
     }
 
-    /** Every account that can trade: all main accounts, and those of the seasons that are on. */
     public static List<Trader> all(long now) {
         AccountStore store = AccountStore.get();
         List<Trader> out = new ArrayList<>();
@@ -49,7 +44,6 @@ public record Trader(UUID player, Account account, Pod pod) {
         return out;
     }
 
-    /** "" for a main account, or the pod's number. Packets refer to accounts by this. */
     public String id() {
         return pod == null ? "" : pod.id;
     }
@@ -58,7 +52,6 @@ public record Trader(UUID player, Account account, Pod pod) {
         return pod == null ? "Main" : pod.name();
     }
 
-    /** "[Winter Cup] " to put in front of messages about a season account; nothing for a main one. */
     public String label() {
         return pod == null ? "" : "[" + pod.name() + "] ";
     }
@@ -67,12 +60,10 @@ public record Trader(UUID player, Account account, Pod pod) {
         return pod == null ? TradingRules.main(StockConfig.get()) : pod.settings.rules();
     }
 
-    /** True once the season's end time has passed. */
     public boolean over(long now) {
         return pod != null && pod.over(now);
     }
 
-    /** Call after changing the account, so it's saved and sent to the player again. */
     public void changed() {
         if (pod == null) AccountStore.get().markChanged(player);
         else AccountStore.get().markSeasonChanged(player);
@@ -86,7 +77,6 @@ public record Trader(UUID player, Account account, Pod pod) {
         return Valuation.of(account, quotes).netWorth();
     }
 
-    /** The latest price of every stock, or none while the market isn't running. */
     public static Map<String, Quote> quotes() {
         return PriceService.getIfRunning().map(PriceService::snapshot).orElse(Map.of());
     }
